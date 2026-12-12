@@ -5,8 +5,8 @@ int main(){
     cout<<"enter two no."<<endl;
     cin>>a>>b;
     if(a<b){
-        cout<<a;
-    }else{
         cout<<b;
+    }else{
+        cout<<a;
     }
 }
