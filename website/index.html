@@ -1,0 +1,3586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>CanvasFlow — Collaborative Whiteboard & Sticky Notes</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Kalam:wght@400;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-canvas: #f8fafc;
+      --dot-color: #cbd5e1;
+      --surface: rgba(255, 255, 255, 0.94);
+      --surface-solid: #ffffff;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --text-main: #0f172a;
+      --text-muted: #64748b;
+      --accent: #3b82f6;
+      --accent-soft: #eff6ff;
+      --danger: #ef4444;
+      --danger-soft: #fef2f2;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 4px 14px -2px rgba(15, 23, 42, 0.08), 0 2px 6px -2px rgba(15, 23, 42, 0.04);
+      --shadow-lg: 0 14px 28px -6px rgba(15, 23, 42, 0.14), 0 6px 12px -4px rgba(15, 23, 42, 0.06);
+      --radius-md: 10px;
+      --radius-lg: 14px;
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg-canvas);
+      color: var(--text-main);
+      touch-action: none;
+    }
+
+    /* Infinite-feel Dot Grid Viewport */
+    #viewport {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background-color: var(--bg-canvas);
+      background-image: radial-gradient(var(--dot-color) 1.35px, transparent 1.35px);
+      background-size: 24px 24px;
+      cursor: default;
+    }
+
+    #viewport.cursor-pan { cursor: grab; }
+    #viewport.cursor-panning { cursor: grabbing; }
+    #viewport.cursor-draw { cursor: crosshair; }
+
+    /* World Container (Transformed by Pan & Zoom) */
+    #world {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 0;
+      height: 0;
+      transform-origin: 0 0;
+      will-change: transform;
+    }
+
+    /* High-DPI Drawing Canvas Layer */
+    #draw-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    #draw-canvas.interactive {
+      pointer-events: auto;
+    }
+
+    /* Sticky Notes & Objects Layer */
+    #notes-layer {
+      position: absolute;
+      top: 0;
+      left: 0;
+      z-index: 5;
+    }
+
+    /* Flowchart SVG Connector Layer */
+    #connectors-layer {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 1px;
+      height: 1px;
+      overflow: visible;
+      pointer-events: none;
+      z-index: 4;
+    }
+
+    .flow-connector-hit {
+      fill: none;
+      stroke: transparent;
+      stroke-width: 16px;
+      pointer-events: stroke;
+      cursor: pointer;
+    }
+
+    .flow-connector-path {
+      fill: none;
+      stroke: #475569;
+      stroke-width: 2.25px;
+      stroke-linecap: round;
+      pointer-events: none;
+      transition: stroke 0.14s ease, stroke-width 0.14s ease;
+    }
+
+    .flow-connector-group:hover .flow-connector-path,
+    .flow-connector-group.selected .flow-connector-path {
+      stroke: var(--accent);
+      stroke-width: 3px;
+    }
+
+    .flow-connector-label {
+      font-family: 'Inter', sans-serif;
+      font-size: 11.5px;
+      font-weight: 600;
+      fill: #334155;
+      pointer-events: none;
+    }
+
+    /* Flowchart Planning Shapes */
+    .flow-shape {
+      position: absolute;
+      min-width: 110px;
+      min-height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: grab;
+      transition: transform 0.14s ease, filter 0.14s ease;
+    }
+
+    .flow-shape.dragging {
+      cursor: grabbing;
+      transform: scale(1.02);
+      z-index: 9999 !important;
+    }
+
+    .flow-shape.selected .note-toolbar {
+      display: flex;
+    }
+
+    .flow-shape:hover .note-resize-handle,
+    .flow-shape.selected .note-resize-handle {
+      opacity: 1;
+    }
+
+    .flow-shape-body {
+      position: absolute;
+      inset: 0;
+      border: 2px solid #334155;
+      background: #ffffff;
+      box-shadow: 0 6px 16px -4px rgba(15, 23, 42, 0.12);
+      transition: box-shadow 0.16s ease, border-color 0.16s ease;
+      pointer-events: none;
+    }
+
+    .flow-shape.selected .flow-shape-body {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2), 0 8px 20px -4px rgba(15, 23, 42, 0.14);
+    }
+
+    .flow-shape.kind-rect .flow-shape-body {
+      border-radius: 12px;
+    }
+
+    .flow-shape.kind-pill .flow-shape-body {
+      border-radius: 999px;
+    }
+
+    .flow-shape.kind-diamond .flow-shape-body {
+      inset: 14.6%;
+      border-radius: 10px;
+      transform: rotate(45deg);
+    }
+
+    .flow-shape-text {
+      position: relative;
+      z-index: 2;
+      width: 82%;
+      max-height: 76%;
+      border: none;
+      background: transparent;
+      resize: none;
+      outline: none;
+      text-align: center;
+      font-family: 'Inter', sans-serif;
+      font-size: 13.5px;
+      font-weight: 600;
+      line-height: 1.32;
+      color: #0f172a;
+      cursor: text;
+      user-select: text;
+      -webkit-user-select: text;
+      overflow: hidden;
+    }
+
+    .flow-shape.kind-diamond .flow-shape-text {
+      width: 62%;
+      font-size: 12.5px;
+    }
+
+    /* Connection Anchor Ports on Shapes */
+    .shape-port {
+      position: absolute;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 2.5px solid var(--accent);
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.2);
+      opacity: 0;
+      cursor: crosshair;
+      z-index: 15;
+      transition: opacity 0.14s ease, transform 0.14s ease, background 0.14s ease;
+    }
+
+    .flow-shape:hover .shape-port,
+    .flow-shape.selected .shape-port,
+    body.connect-mode .shape-port {
+      opacity: 1;
+    }
+
+    .shape-port:hover {
+      background: var(--accent);
+      transform: scale(1.25);
+    }
+
+    .shape-port.top { top: -6px; left: 50%; margin-left: -6px; }
+    .shape-port.right { right: -6px; top: 50%; margin-top: -6px; }
+    .shape-port.bottom { bottom: -6px; left: 50%; margin-left: -6px; }
+    .shape-port.left { left: -6px; top: 50%; margin-top: -6px; }
+
+    /* Shape Dropdown Picker */
+    .shape-picker-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .shape-popover {
+      position: absolute;
+      top: 44px;
+      left: 0;
+      background: var(--surface-solid);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      box-shadow: var(--shadow-lg);
+      padding: 8px;
+      display: none;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 195px;
+      z-index: 250;
+    }
+
+    .shape-popover.open {
+      display: flex;
+    }
+
+    .shape-option-btn {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 8px 10px;
+      border: none;
+      background: transparent;
+      border-radius: 9px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-main);
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.13s ease;
+    }
+
+    .shape-option-btn:hover {
+      background: #f1f5f9;
+    }
+
+    /* Live Remote Peer Cursors */
+    .remote-cursor {
+      position: absolute;
+      top: 0;
+      left: 0;
+      z-index: 85;
+      pointer-events: none;
+      transition: transform 0.09s linear;
+    }
+
+    .remote-cursor-tag {
+      margin-left: 14px;
+      margin-top: -4px;
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      box-shadow: 0 4px 10px rgba(15, 23, 42, 0.22);
+      white-space: nowrap;
+    }
+
+    /* Invite Modal Styling */
+    .invite-field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+
+    .invite-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-main);
+    }
+
+    .invite-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .invite-badge-live {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #059669;
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+
+    /* Gallery Image Card */
+    .board-image-card {
+      position: absolute;
+      min-width: 140px;
+      min-height: 120px;
+      border-radius: 14px;
+      background: #ffffff;
+      padding: 10px 10px 12px 10px;
+      box-shadow: 0 8px 22px -4px rgba(15, 23, 42, 0.14), 0 3px 8px -2px rgba(15, 23, 42, 0.07);
+      border: 1px solid rgba(15, 23, 42, 0.09);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: box-shadow 0.18s ease, transform 0.14s ease;
+      cursor: grab;
+    }
+
+    .board-image-card:hover {
+      box-shadow: 0 12px 28px -5px rgba(15, 23, 42, 0.18), 0 4px 10px -2px rgba(15, 23, 42, 0.08);
+    }
+
+    .board-image-card.selected {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .board-image-card.dragging {
+      cursor: grabbing;
+      box-shadow: var(--shadow-lg);
+      transform: scale(1.015);
+      z-index: 9999 !important;
+    }
+
+    .board-image-frame {
+      flex: 1;
+      width: 100%;
+      min-height: 80px;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #f1f5f9;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+
+    .board-image-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      pointer-events: none;
+    }
+
+    .board-image-caption {
+      width: 100%;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      font-family: 'Inter', sans-serif;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: #334155;
+      padding: 3px 6px;
+      outline: none;
+      text-align: center;
+      cursor: text;
+      user-select: text;
+      -webkit-user-select: text;
+      transition: background 0.14s, border-color 0.14s;
+    }
+
+    .board-image-caption:hover {
+      background: #f8fafc;
+    }
+
+    .board-image-caption:focus {
+      background: #ffffff;
+      border-color: var(--accent);
+    }
+
+    .board-image-caption::placeholder {
+      color: #94a3b8;
+      font-weight: 400;
+    }
+
+    .board-image-card.selected .note-toolbar {
+      display: flex;
+    }
+
+    .board-image-card:hover .note-resize-handle,
+    .board-image-card.selected .note-resize-handle {
+      opacity: 1;
+    }
+
+    /* Dropzone Overlay when dragging files from desktop */
+    #drop-overlay {
+      position: fixed;
+      inset: 14px;
+      border-radius: 20px;
+      background: rgba(239, 246, 255, 0.88);
+      backdrop-filter: blur(6px);
+      border: 2.5px dashed var(--accent);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 10px;
+      z-index: 450;
+      pointer-events: none;
+      color: var(--accent);
+      font-weight: 600;
+      font-size: 17px;
+    }
+
+    #drop-overlay.active {
+      display: flex;
+    }
+
+    /* Gallery Modal Layout */
+    .gallery-modal-card {
+      max-width: 680px;
+      width: 100%;
+      max-height: 86vh;
+      display: flex;
+      flex-direction: column;
+      padding: 20px;
+      gap: 16px;
+    }
+
+    .gallery-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .gallery-upload-row {
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .gallery-url-input {
+      height: 36px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      padding: 0 11px;
+      font-family: inherit;
+      font-size: 13px;
+      color: var(--text-main);
+      outline: none;
+      user-select: text;
+      -webkit-user-select: text;
+      width: 100%;
+    }
+
+    .gallery-url-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.14);
+    }
+
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      overflow-y: auto;
+      padding: 2px;
+    }
+
+    .gallery-item {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      background: #f8fafc;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+      text-align: left;
+      padding: 0;
+    }
+
+    .gallery-item:hover {
+      transform: translateY(-2px);
+      border-color: var(--accent);
+      box-shadow: var(--shadow-md);
+    }
+
+    .gallery-item-thumb {
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      object-fit: cover;
+      display: block;
+      background: #e2e8f0;
+    }
+
+    .gallery-item-meta {
+      padding: 8px 10px;
+      background: #ffffff;
+      border-top: 1px solid var(--border);
+    }
+
+    .gallery-item-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-main);
+      margin: 0;
+    }
+
+    .gallery-item-tag {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    @media (max-width: 640px) {
+      .gallery-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .gallery-upload-row {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* Sticky Note Card */
+    .sticky-note {
+      position: absolute;
+      min-width: 160px;
+      min-height: 140px;
+      border-radius: 12px;
+      padding: 16px 16px 20px 16px;
+      box-shadow: 0 6px 16px -3px rgba(15, 23, 42, 0.12), 0 2px 5px -1px rgba(15, 23, 42, 0.06);
+      border: 1px solid rgba(15, 23, 42, 0.08);
+      display: flex;
+      flex-direction: column;
+      transition: box-shadow 0.18s ease, transform 0.14s ease;
+      cursor: grab;
+    }
+
+    .sticky-note:hover {
+      box-shadow: 0 10px 24px -4px rgba(15, 23, 42, 0.16), 0 4px 8px -2px rgba(15, 23, 42, 0.08);
+    }
+
+    .sticky-note.selected {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .sticky-note.dragging {
+      cursor: grabbing;
+      box-shadow: var(--shadow-lg);
+      transform: scale(1.02) rotate(1deg);
+      z-index: 9999 !important;
+    }
+
+    .note-drag-strip {
+      height: 12px;
+      margin: -8px -8px 6px -8px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      transition: opacity 0.15s ease;
+    }
+
+    .sticky-note:hover .note-drag-strip,
+    .sticky-note.selected .note-drag-strip {
+      opacity: 0.45;
+    }
+
+    .note-drag-dots {
+      width: 24px;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.35);
+    }
+
+    .note-content {
+      flex: 1;
+      width: 100%;
+      height: 100%;
+      border: none;
+      background: transparent;
+      resize: none;
+      outline: none;
+      font-family: 'Kalam', 'Inter', cursive, sans-serif;
+      font-size: 17px;
+      line-height: 1.42;
+      color: #1e293b;
+      cursor: text;
+      user-select: text;
+      -webkit-user-select: text;
+      overflow-y: auto;
+    }
+
+    .note-content::placeholder {
+      color: rgba(30, 41, 59, 0.42);
+    }
+
+    /* Note Floating Mini-Toolbar */
+    .note-toolbar {
+      position: absolute;
+      top: -46px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--surface-solid);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 5px 8px;
+      display: none;
+      align-items: center;
+      gap: 6px;
+      box-shadow: var(--shadow-md);
+      z-index: 50;
+      white-space: nowrap;
+    }
+
+    .sticky-note.selected .note-toolbar {
+      display: flex;
+    }
+
+    .note-swatch {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: 1.5px solid rgba(15, 23, 42, 0.15);
+      cursor: pointer;
+      transition: transform 0.12s ease;
+    }
+
+    .note-swatch:hover {
+      transform: scale(1.18);
+    }
+
+    .note-swatch.active {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+
+    .note-divider {
+      width: 1px;
+      height: 16px;
+      background: var(--border);
+      margin: 0 2px;
+    }
+
+    .note-action-btn {
+      background: transparent;
+      border: none;
+      border-radius: 6px;
+      width: 24px;
+      height: 24px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+      cursor: pointer;
+      padding: 0;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .note-action-btn:hover {
+      background: #f1f5f9;
+      color: var(--text-main);
+    }
+
+    .note-action-btn.delete:hover {
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+
+    /* Corner Resize Handle */
+    .note-resize-handle {
+      position: absolute;
+      right: 4px;
+      bottom: 4px;
+      width: 16px;
+      height: 16px;
+      cursor: nwse-resize;
+      opacity: 0;
+      transition: opacity 0.15s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: rgba(15, 23, 42, 0.45);
+    }
+
+    .sticky-note:hover .note-resize-handle,
+    .sticky-note.selected .note-resize-handle {
+      opacity: 1;
+    }
+
+    /* Floating Top Header / Toolbars */
+    .hud-top {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      z-index: 100;
+      pointer-events: none;
+      flex-wrap: wrap;
+    }
+
+    .hud-panel {
+      pointer-events: auto;
+      background: var(--surface);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-md);
+      padding: 6px 10px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Brand & Board Title */
+    .brand-badge {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #3b82f6, #6366f1);
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    #board-title {
+      border: 1px solid transparent;
+      background: transparent;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-main);
+      padding: 5px 8px;
+      border-radius: 8px;
+      width: 195px;
+      transition: border-color 0.15s, background 0.15s;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    #board-title:hover {
+      background: #f1f5f9;
+    }
+
+    #board-title:focus {
+      outline: none;
+      background: #fff;
+      border-color: var(--accent);
+    }
+
+    .save-pill {
+      font-size: 11px;
+      font-weight: 500;
+      color: #059669;
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      padding: 3px 8px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+
+    .save-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #10b981;
+    }
+
+    /* Tool Buttons */
+    .tool-btn {
+      position: relative;
+      height: 36px;
+      padding: 0 10px;
+      border: 1px solid transparent;
+      background: transparent;
+      border-radius: var(--radius-md);
+      color: var(--text-muted);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+
+    .tool-btn:hover {
+      background: #f1f5f9;
+      color: var(--text-main);
+    }
+
+    .tool-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: #bfdbfe;
+      font-weight: 600;
+    }
+
+    .tool-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    .tool-btn.danger:hover {
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+
+    .tool-btn.primary {
+      background: var(--text-main);
+      color: #ffffff;
+    }
+
+    .tool-btn.primary:hover {
+      background: #1e293b;
+      color: #ffffff;
+    }
+
+    .kbd-badge {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: rgba(15, 23, 42, 0.06);
+      color: inherit;
+    }
+
+    .v-sep {
+      width: 1px;
+      height: 22px;
+      background: var(--border);
+      margin: 0 2px;
+    }
+
+    /* Stroke Color Swatches & Thickness */
+    .stroke-swatch {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      border: 2px solid #fff;
+      box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.18);
+      cursor: pointer;
+      transition: transform 0.12s ease;
+      padding: 0;
+    }
+
+    .stroke-swatch:hover {
+      transform: scale(1.16);
+    }
+
+    .stroke-swatch.active {
+      transform: scale(1.18);
+      box-shadow: 0 0 0 2px var(--accent);
+    }
+
+    .size-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .size-btn:hover {
+      background: #f1f5f9;
+    }
+
+    .size-btn.active {
+      background: var(--accent-soft);
+      border-color: #bfdbfe;
+    }
+
+    .size-dot {
+      border-radius: 50%;
+      background: var(--text-main);
+    }
+
+    /* Collaborator Avatars & Toggle */
+    .avatar-stack {
+      display: flex;
+      align-items: center;
+      padding-left: 4px;
+    }
+
+    .avatar {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: 2px solid #fff;
+      font-size: 11px;
+      font-weight: 700;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-left: -6px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .avatar:first-child { margin-left: 0; }
+
+    /* Simulated Multiplayer Cursor */
+    #ghost-cursor {
+      position: absolute;
+      top: 0;
+      left: 0;
+      z-index: 80;
+      pointer-events: none;
+      display: none;
+      transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    #ghost-cursor.visible {
+      display: block;
+    }
+
+    .cursor-tag {
+      margin-left: 14px;
+      margin-top: -4px;
+      background: #8b5cf6;
+      color: #fff;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 999px;
+      box-shadow: 0 4px 10px rgba(139, 92, 246, 0.35);
+      white-space: nowrap;
+    }
+
+    /* Bottom-Right Zoom & Utility Controls */
+    .hud-bottom-right {
+      position: fixed;
+      bottom: 16px;
+      right: 16px;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .hud-bottom-left {
+      position: fixed;
+      bottom: 16px;
+      left: 16px;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .zoom-label {
+      font-size: 12px;
+      font-weight: 600;
+      min-width: 46px;
+      text-align: center;
+      color: var(--text-main);
+      cursor: pointer;
+      padding: 4px 6px;
+      border-radius: 6px;
+    }
+
+    .zoom-label:hover {
+      background: #f1f5f9;
+    }
+
+    /* Custom Modal Dialog (No alert/confirm) */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.35);
+      backdrop-filter: blur(3px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 500;
+      padding: 16px;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-card {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      box-shadow: var(--shadow-lg);
+      max-width: 380px;
+      width: 100%;
+      padding: 20px;
+    }
+
+    .modal-title {
+      margin: 0 0 8px 0;
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .modal-desc {
+      margin: 0 0 18px 0;
+      font-size: 13.5px;
+      line-height: 1.5;
+      color: var(--text-muted);
+    }
+
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    /* Toast Notification */
+    #toast {
+      position: fixed;
+      bottom: 68px;
+      left: 50%;
+      transform: translateX(-50%) translateY(16px);
+      background: #0f172a;
+      color: #fff;
+      font-size: 13px;
+      font-weight: 500;
+      padding: 8px 16px;
+      border-radius: 999px;
+      box-shadow: var(--shadow-lg);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s;
+      z-index: 600;
+    }
+
+    #toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    @media (max-width: 960px) {
+      #board-title { width: 135px; }
+      .btn-label { display: none; }
+      .kbd-badge { display: none; }
+      .hud-bottom-left { display: none; }
+    }
+
+    /* Upgraded Planning & Backup Controls */
+    .mode-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #ffffff;
+      color: var(--text-muted);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+
+    .mode-chip:hover {
+      background: #f1f5f9;
+      color: var(--text-main);
+    }
+
+    .mode-chip.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: #bfdbfe;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Floating Toolbar -->
+  <header class="hud-top">
+    <!-- Left: Title & Local Save Pill -->
+    <div class="hud-panel">
+      <div class="brand-badge" title="CanvasFlow Whiteboard">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="4"></rect>
+          <path d="M8 12h8"></path>
+          <path d="M12 8v8"></path>
+        </svg>
+      </div>
+      <input id="board-title" type="text" value="Project Brainstorm Board" aria-label="Board title" />
+      <span class="save-pill" id="save-status" title="Board changes are automatically saved to your browser">
+        <span class="save-dot"></span>
+        <span id="save-text">Saved locally</span>
+      </span>
+    </div>
+
+    <!-- Center: Main Drawing & Sticky Note Tools -->
+    <div class="hud-panel" role="toolbar" aria-label="Whiteboard tools">
+      <button class="tool-btn active" data-tool="select" title="Select & Move (V)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 3 7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/><path d="m13 13 6 6"/></svg>
+        <span class="btn-label">Select</span>
+        <span class="kbd-badge">V</span>
+      </button>
+
+      <button class="tool-btn" data-tool="pen" title="Pen Tool (P)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+        <span class="btn-label">Pen</span>
+        <span class="kbd-badge">P</span>
+      </button>
+
+      <button class="tool-btn" data-tool="highlighter" title="Highlighter Marker (H)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>
+        <span class="btn-label">Highlight</span>
+        <span class="kbd-badge">H</span>
+      </button>
+
+      <button class="tool-btn" data-tool="eraser" title="Eraser Tool (E)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
+        <span class="btn-label">Eraser</span>
+        <span class="kbd-badge">E</span>
+      </button>
+
+      <button class="tool-btn" id="btn-add-note" title="Add Sticky Note (N)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/></svg>
+        <span class="btn-label">Sticky Note</span>
+        <span class="kbd-badge">N</span>
+      </button>
+
+      <!-- Flowchart Shapes Dropdown -->
+      <div class="shape-picker-wrap">
+        <button class="tool-btn" id="btn-shapes-menu" title="Add Flowchart & Planning Shapes (S)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="2"/><polygon points="17 3 22 8 17 13 12 8"/><rect x="8" y="15" width="12" height="6" rx="3"/></svg>
+          <span class="btn-label">Shapes</span>
+          <span class="kbd-badge">S</span>
+        </button>
+        <div class="shape-popover" id="shape-popover" role="menu">
+          <button class="shape-option-btn" data-add-shape="rect">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="#eff6ff" stroke="#2563eb" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="4"/></svg>
+            <span>Process Box</span>
+          </button>
+          <button class="shape-option-btn" data-add-shape="diamond">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="#fef3c7" stroke="#d97706" stroke-width="2"><polygon points="12 2 22 12 12 22 2 12"/></svg>
+            <span>Decision Diamond</span>
+          </button>
+          <button class="shape-option-btn" data-add-shape="pill">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="#ecfdf5" stroke="#059669" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="6"/></svg>
+            <span>Start / End Pill</span>
+          </button>
+          <div style="height:1px;background:var(--border);margin:3px 0;"></div>
+          <button class="shape-option-btn" id="btn-insert-flow-template">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" stroke-width="2"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M7 6h10M6 8l5 8M18 8l-5 8"/></svg>
+            <span>Insert Mini Flowchart</span>
+          </button>
+          <button class="shape-option-btn" id="btn-auto-layout-flow">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#059669" stroke-width="2"><rect x="3" y="4" width="7" height="6" rx="1.5"/><rect x="14" y="4" width="7" height="6" rx="1.5"/><rect x="8.5" y="14" width="7" height="6" rx="1.5"/><path d="M10 7h4M6.5 10v4h2M17.5 10v4h-2"/></svg>
+            <span>Auto-Arrange Shapes</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Connector Arrow Tool -->
+      <button class="tool-btn" data-tool="connect" title="Connect Flowchart Shapes (C)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="5" r="2.5"/><path d="M7 17 C 12 17, 12 7, 17 7"/><polyline points="14 4 17 7 14 10"/></svg>
+        <span class="btn-label">Connect</span>
+        <span class="kbd-badge">C</span>
+      </button>
+
+      <button class="tool-btn" id="btn-open-gallery" title="Add Image or Open Gallery (I)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+        <span class="btn-label">Gallery</span>
+        <span class="kbd-badge">I</span>
+      </button>
+
+      <div class="v-sep"></div>
+
+      <!-- Stroke Colors -->
+      <div style="display:flex;align-items:center;gap:6px;padding:0 4px;" aria-label="Stroke color">
+        <button class="stroke-swatch active" data-color="#0f172a" style="background:#0f172a;" title="Ink Black"></button>
+        <button class="stroke-swatch" data-color="#ef4444" style="background:#ef4444;" title="Coral Red"></button>
+        <button class="stroke-swatch" data-color="#3b82f6" style="background:#3b82f6;" title="Cobalt Blue"></button>
+        <button class="stroke-swatch" data-color="#10b981" style="background:#10b981;" title="Emerald Green"></button>
+        <button class="stroke-swatch" data-color="#f59e0b" style="background:#f59e0b;" title="Amber Yellow"></button>
+        <button class="stroke-swatch" data-color="#8b5cf6" style="background:#8b5cf6;" title="Violet"></button>
+      </div>
+
+      <div class="v-sep"></div>
+
+      <!-- Brush Sizes -->
+      <div style="display:flex;align-items:center;gap:3px;" aria-label="Stroke thickness">
+        <button class="size-btn" data-size="2.5" title="Fine Stroke"><span class="size-dot" style="width:4px;height:4px;"></span></button>
+        <button class="size-btn active" data-size="5" title="Medium Stroke"><span class="size-dot" style="width:7px;height:7px;"></span></button>
+        <button class="size-btn" data-size="11" title="Bold Stroke"><span class="size-dot" style="width:11px;height:11px;"></span></button>
+      </div>
+
+      <div class="v-sep"></div>
+
+      <!-- Undo / Redo -->
+      <button class="tool-btn" id="btn-undo" title="Undo (Ctrl+Z)" disabled>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+      </button>
+      <button class="tool-btn" id="btn-redo" title="Redo (Ctrl+Y)" disabled>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg>
+      </button>
+    </div>
+
+    <!-- Right: Collaborators & Export -->
+    <div class="hud-panel">
+      <div class="avatar-stack" id="avatar-stack" title="Active room members">
+        <div class="avatar" style="background:#3b82f6;">You</div>
+      </div>
+
+      <button class="tool-btn" id="btn-invite" title="Invite friends to collaborate live in this room" style="background:#eff6ff;color:#2563eb;border-color:#bfdbfe;font-weight:600;">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>
+        <span>Invite</span>
+      </button>
+
+      <button class="tool-btn" id="btn-sim-cursor" title="Simulate a live co-worker cursor on the board">
+        <span id="sim-cursor-label" class="btn-label">Sim Bot</span>
+      </button>
+
+      <div class="v-sep"></div>
+
+      <button class="tool-btn danger" id="btn-clear" title="Clear entire board">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+        <span class="btn-label">Clear</span>
+      </button>
+
+      <button class="tool-btn primary" id="btn-export" title="Export whiteboard & notes as PNG">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>Export PNG</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Interactive Dot-Grid Viewport -->
+  <main id="viewport">
+    <!-- High-DPI Freehand Drawing Layer -->
+    <canvas id="draw-canvas"></canvas>
+
+    <!-- Transformed World Layer for Sticky Notes & Live Cursors -->
+    <div id="world">
+      <svg id="connectors-layer" aria-hidden="true">
+        <defs>
+          <marker id="flow-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+            <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#475569"></path>
+          </marker>
+          <marker id="flow-arrow-active" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+            <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#3b82f6"></path>
+          </marker>
+        </defs>
+      </svg>
+
+      <div id="notes-layer"></div>
+      <div id="remote-cursors-layer"></div>
+
+      <!-- Simulated Live Co-worker Cursor -->
+      <div id="ghost-cursor">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="#8b5cf6" stroke="#ffffff" stroke-width="2">
+          <path d="M4 3l16 8.5-7 2-2.5 7L4 3z"/>
+        </svg>
+        <div class="cursor-tag">Maya (Co-worker)</div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Bottom-Left Helper & Reset Sample -->
+  <div class="hud-bottom-left">
+    <div class="hud-panel" style="font-size:12px;color:var(--text-muted);gap:8px;">
+      <span><strong>Tip:</strong> Double-click for note • Paste (<kbd class="kbd-badge">Ctrl+V</kbd>) or drop images</span>
+      <div class="v-sep"></div>
+      <button class="mode-chip" id="btn-snap-grid" title="Snap moved & resized items to 24px grid">Snap: Off</button>
+      <button class="mode-chip active" id="btn-connector-style" title="Toggle Curved vs. Straight flowchart connectors">Line: Curved</button>
+      <button class="mode-chip" id="btn-export-json" title="Download board as editable JSON backup">JSON</button>
+      <button class="mode-chip" id="btn-import-json" title="Load a saved JSON board file">Import</button>
+      <input type="file" id="import-json-input" accept="application/json,.json" hidden />
+      <div class="v-sep"></div>
+      <button class="tool-btn" id="btn-reset-sample" style="height:26px;font-size:12px;padding:0 8px;">Reset Sample</button>
+    </div>
+  </div>
+
+  <!-- Bottom-Right Zoom & Pan Controls -->
+  <div class="hud-bottom-right">
+    <div class="hud-panel">
+      <button class="tool-btn" data-tool="pan" title="Pan Tool (Hold Space)">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v0"/><path d="M14 10V4a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
+      </button>
+      <div class="v-sep"></div>
+      <button class="tool-btn" id="btn-zoom-out" title="Zoom Out (-)">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+      <span class="zoom-label" id="zoom-readout" title="Click to reset zoom to 100%">100%</span>
+      <button class="tool-btn" id="btn-zoom-in" title="Zoom In (+)">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Confirmation Modal (Replaces window.confirm) -->
+  <div class="modal-backdrop" id="confirm-modal" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h3 class="modal-title" id="modal-title">Clear the entire board?</h3>
+      <p class="modal-desc" id="modal-desc">This will remove all sticky notes and freehand drawings. You can still use Undo (Ctrl+Z) right after.</p>
+      <div class="modal-actions">
+        <button class="tool-btn" id="modal-cancel">Cancel</button>
+        <button class="tool-btn primary" id="modal-confirm" style="background:var(--danger);">Clear Board</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Image & Curated Sample Gallery Modal -->
+  <div class="modal-backdrop" id="gallery-modal" role="dialog" aria-modal="true" aria-labelledby="gallery-modal-title">
+    <div class="modal-card gallery-modal-card">
+      <div class="gallery-header">
+        <div>
+          <h3 class="modal-title" id="gallery-modal-title" style="margin:0;">Image Gallery & Upload</h3>
+          <p style="margin:3px 0 0 0;font-size:12.5px;color:var(--text-muted);">Choose a studio sample, upload local images, or paste an image URL.</p>
+        </div>
+        <button class="tool-btn" id="gallery-close" aria-label="Close gallery" style="padding:0 8px;">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <div class="gallery-upload-row">
+        <input type="file" id="gallery-file-input" accept="image/*" multiple hidden />
+        <button class="tool-btn primary" id="btn-upload-local" style="white-space:nowrap;">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>Upload Files</span>
+        </button>
+        <input type="url" id="gallery-url-input" class="gallery-url-input" placeholder="https://example.com/moodboard-image.png" />
+        <button class="tool-btn" id="btn-insert-url" style="border-color:var(--border-strong);font-weight:600;color:var(--text-main);">Add URL</button>
+      </div>
+
+      <div style="font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted);">
+        Curated Studio Samples (Click to place on board)
+      </div>
+
+      <div class="gallery-grid" id="curated-gallery-grid"></div>
+    </div>
+  </div>
+
+  <!-- Drag & Drop File Overlay -->
+  <div id="drop-overlay">
+    <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+    <span>Drop images anywhere to place on board</span>
+  </div>
+
+  <!-- Invite Friends / Live Multiplayer Room Modal -->
+  <div class="modal-backdrop" id="invite-modal" role="dialog" aria-modal="true" aria-labelledby="invite-modal-title">
+    <div class="modal-card" style="max-width:450px;">
+      <div class="gallery-header" style="margin-bottom:12px;">
+        <div>
+          <h3 class="modal-title" id="invite-modal-title" style="margin:0;">Invite Friends to Live Room</h3>
+          <p style="margin:3px 0 0 0;font-size:12.5px;color:var(--text-muted);">Share this room link or open another tab to collaborate live with cursors, notes &amp; flowcharts.</p>
+        </div>
+        <button class="tool-btn" id="invite-close" aria-label="Close invite dialog" style="padding:0 8px;">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
+        <span class="invite-badge-live">
+          <span class="save-dot"></span>
+          <span>Room ID: <strong id="room-code-display">CF-8429</strong></span>
+        </span>
+        <span style="font-size:12px;color:var(--text-muted);" id="peer-count-label">1 person in room</span>
+      </div>
+
+      <div class="invite-field-group">
+        <label class="invite-label" for="user-display-name">Your Display Name (shown on your live cursor)</label>
+        <input type="text" id="user-display-name" class="gallery-url-input" placeholder="Enter your name..." maxlength="24" />
+      </div>
+
+      <div class="invite-field-group">
+        <label class="invite-label" for="invite-share-link">Shareable Room Invite Link</label>
+        <div class="invite-row">
+          <input type="text" id="invite-share-link" class="gallery-url-input" readonly />
+          <button class="tool-btn primary" id="btn-copy-invite" style="white-space:nowrap;">Copy Link</button>
+        </div>
+      </div>
+
+      <div class="invite-field-group">
+        <label class="invite-label" for="join-room-code">Or Join a Friend's Room Code</label>
+        <div class="invite-row">
+          <input type="text" id="join-room-code" class="gallery-url-input" placeholder="e.g. CF-1234" maxlength="16" />
+          <button class="tool-btn" id="btn-join-room" style="border-color:var(--border-strong);font-weight:600;color:var(--text-main);white-space:nowrap;">Join Room</button>
+        </div>
+      </div>
+
+      <div class="modal-actions" style="justify-content:space-between;margin-top:16px;padding-top:12px;border-top:1px solid var(--border);">
+        <button class="tool-btn" id="btn-open-guest-tab" style="color:var(--accent);font-weight:600;">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+          <span>Open Live Friend Tab</span>
+        </button>
+        <button class="tool-btn primary" id="invite-done">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Feedback -->
+  <div id="toast"></div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      /* =========================================================================
+         1. STATE & CONSTANTS
+      ========================================================================= */
+      const STORAGE_KEY = 'canvasflow_whiteboard_v1';
+
+      const NOTE_COLORS = [
+        { name: 'Yellow', hex: '#fef08a' },
+        { name: 'Pink',   hex: '#fbcfe8' },
+        { name: 'Blue',   hex: '#bae6fd' },
+        { name: 'Green',  hex: '#bbf7d0' },
+        { name: 'Purple', hex: '#e9d5ff' }
+      ];
+
+      const SHAPE_COLORS = [
+        { name: 'White',  bg: '#ffffff', border: '#334155' },
+        { name: 'Blue',   bg: '#eff6ff', border: '#2563eb' },
+        { name: 'Green',  bg: '#ecfdf5', border: '#059669' },
+        { name: 'Amber',  bg: '#fffbeb', border: '#d97706' },
+        { name: 'Purple', bg: '#f5f3ff', border: '#7c3aed' }
+      ];
+
+      const PEER_PALETTE = ['#3b82f6', '#ec4899', '#10b981', '#f59e0b', '#8b5cf6', '#06b6d4'];
+
+      function resolveRoomId() {
+        const params = new URLSearchParams(window.location.search);
+        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+        const fromUrl = (params.get('room') || hashParams.get('room') || '').trim().toUpperCase();
+        if (fromUrl) return fromUrl;
+        const generated = 'CF-' + Math.floor(1000 + Math.random() * 9000);
+        try {
+          window.history.replaceState(null, '', '#room=' + generated);
+        } catch (err) { /* ignore sandboxed history restrictions */ }
+        return generated;
+      }
+
+      const ROOM_ID = resolveRoomId();
+      const ROOM_STORAGE_KEY = `${STORAGE_KEY}_${ROOM_ID}`;
+      const CLIENT_ID = 'peer_' + Math.random().toString(36).slice(2, 9);
+      const CLIENT_COLOR = PEER_PALETTE[Math.floor(Math.random() * PEER_PALETTE.length)];
+
+      const state = {
+        title: 'Project Brainstorm Board',
+        tool: 'select', // 'select' | 'pan' | 'pen' | 'highlighter' | 'eraser' | 'connect'
+        snapToGrid: false,
+        connectorStyle: 'curved', // 'curved' | 'straight'
+        strokeColor: '#0f172a',
+        strokeSize: 5,
+        camera: { x: 0, y: 0, zoom: 1 },
+        notes: [],
+        shapes: [],
+        connectors: [],
+        images: [],
+        strokes: [],
+        selectedItem: null, // { type: 'note' | 'image' | 'shape' | 'connector', id: string }
+        topZ: 10,
+        history: [],
+        redoStack: [],
+        simCursorActive: false,
+        userName: localStorage.getItem('canvasflow_username') || 'You',
+        peers: {} // { [peerId]: { name, color, x, y, lastSeen } }
+      };
+
+      // Interaction runtime variables
+      let isSpacePressed = false;
+      let isPanning = false;
+      let panStart = { x: 0, y: 0 };
+      let currentStroke = null;
+      let activeItemInteraction = null;
+      let activeConnectorDraft = null;
+      let modalConfirmCallback = null;
+      let simCursorTimer = null;
+      let dragOverlayCounter = 0;
+      let liveChannel = null;
+      let lastCursorBroadcast = 0;
+      let saveStatusTimer = null;
+
+      /* =========================================================================
+         2. DOM REFERENCES
+      ========================================================================= */
+      const viewport = document.getElementById('viewport');
+      const world = document.getElementById('world');
+      const connectorsLayer = document.getElementById('connectors-layer');
+      const notesLayer = document.getElementById('notes-layer');
+      const remoteCursorsLayer = document.getElementById('remote-cursors-layer');
+      const avatarStack = document.getElementById('avatar-stack');
+      const canvas = document.getElementById('draw-canvas');
+      const ctx = canvas.getContext('2d');
+      const boardTitleInput = document.getElementById('board-title');
+      const saveText = document.getElementById('save-text');
+      const zoomReadout = document.getElementById('zoom-readout');
+      const btnUndo = document.getElementById('btn-undo');
+      const btnRedo = document.getElementById('btn-redo');
+      const ghostCursor = document.getElementById('ghost-cursor');
+      const simCursorLabel = document.getElementById('sim-cursor-label');
+      const confirmModal = document.getElementById('confirm-modal');
+      const inviteModal = document.getElementById('invite-modal');
+      const shapePopover = document.getElementById('shape-popover');
+      const galleryModal = document.getElementById('gallery-modal');
+      const curatedGalleryGrid = document.getElementById('curated-gallery-grid');
+      const galleryFileInput = document.getElementById('gallery-file-input');
+      const galleryUrlInput = document.getElementById('gallery-url-input');
+      const dropOverlay = document.getElementById('drop-overlay');
+      const toastEl = document.getElementById('toast');
+
+      /* =========================================================================
+         3. CURATED GALLERY SAMPLES & STARTER DATA
+      ========================================================================= */
+      function buildCuratedGalleryItems() {
+        const makeSvgDataUrl = (svgInner, w = 800, h = 600) => {
+          const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${svgInner}</svg>`;
+          return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+        };
+
+        return [
+          {
+            title: 'System Architecture Flow',
+            tag: 'Diagram • 4:3',
+            caption: 'Client ↔ Edge Gateway Flow',
+            src: makeSvgDataUrl(`
+              <defs>
+                <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#eff6ff"/>
+                  <stop offset="100%" stop-color="#dbeafe"/>
+                </linearGradient>
+              </defs>
+              <rect width="800" height="600" fill="url(#g1)"/>
+              <rect x="65" y="210" width="180" height="140" rx="20" fill="#ffffff" stroke="#3b82f6" stroke-width="4"/>
+              <text x="155" y="275" font-family="sans-serif" font-size="22" font-weight="700" fill="#1e3a8a" text-anchor="middle">Web Client</text>
+              <text x="155" y="306" font-family="sans-serif" font-size="15" fill="#64748b" text-anchor="middle">Canvas + Notes</text>
+              <line x1="255" y1="280" x2="310" y2="280" stroke="#3b82f6" stroke-width="4" stroke-dasharray="8 6"/>
+              <rect x="315" y="185" width="190" height="190" rx="24" fill="#2563eb"/>
+              <text x="410" y="272" font-family="sans-serif" font-size="23" font-weight="700" fill="#ffffff" text-anchor="middle">Realtime Sync</text>
+              <text x="410" y="305" font-family="sans-serif" font-size="15" fill="#bfdbfe" text-anchor="middle">WebSocket Room</text>
+              <line x1="515" y1="280" x2="565" y2="280" stroke="#3b82f6" stroke-width="4" stroke-dasharray="8 6"/>
+              <rect x="570" y="210" width="170" height="140" rx="20" fill="#ffffff" stroke="#10b981" stroke-width="4"/>
+              <text x="655" y="275" font-family="sans-serif" font-size="22" font-weight="700" fill="#065f46" text-anchor="middle">State Store</text>
+              <text x="655" y="306" font-family="sans-serif" font-size="15" fill="#64748b" text-anchor="middle">Snapshots + PNG</text>
+            `)
+          },
+          {
+            title: 'Nordic Studio Moodboard',
+            tag: 'Palette • Moodboard',
+            caption: 'Warm Minimalist Color Study',
+            src: makeSvgDataUrl(`
+              <rect width="800" height="600" fill="#fafaf9"/>
+              <rect x="52" y="52" width="330" height="330" rx="22" fill="#e7e5e4"/>
+              <circle cx="217" cy="217" r="95" fill="#d97706" opacity="0.88"/>
+              <circle cx="265" cy="255" r="65" fill="#0f766e" opacity="0.82"/>
+              <rect x="410" y="52" width="338" height="155" rx="20" fill="#1e293b"/>
+              <text x="440" y="122" font-family="sans-serif" font-size="24" font-weight="700" fill="#f8fafc">Typography &amp; Contrast</text>
+              <text x="440" y="156" font-family="sans-serif" font-size="16" fill="#94a3b8">Clean Sans + Handwritten Notes</text>
+              <rect x="410" y="227" width="102" height="155" rx="16" fill="#fef08a"/>
+              <rect x="528" y="227" width="102" height="155" rx="16" fill="#bae6fd"/>
+              <rect x="646" y="227" width="102" height="155" rx="16" fill="#fbcfe8"/>
+              <rect x="52" y="408" width="696" height="136" rx="20" fill="#ffffff" stroke="#e7e5e4" stroke-width="3"/>
+              <text x="86" y="470" font-family="sans-serif" font-size="21" font-weight="700" fill="#292524">Design Direction v1.4</text>
+              <text x="86" y="504" font-family="sans-serif" font-size="16" fill="#78716c">Soft tactile surfaces, generous whitespace, high-legibility cards</text>
+            `)
+          },
+          {
+            title: 'Architectural Elevation Grid',
+            tag: 'Blueprint • Concept',
+            caption: 'Pavilion Facade Concept',
+            src: makeSvgDataUrl(`
+              <rect width="800" height="600" fill="#0f172a"/>
+              <g stroke="#1e293b" stroke-width="2">
+                <line x1="0" y1="100" x2="800" y2="100"/><line x1="0" y1="200" x2="800" y2="200"/>
+                <line x1="0" y1="300" x2="800" y2="300"/><line x1="0" y1="400" x2="800" y2="400"/>
+                <line x1="0" y1="500" x2="800" y2="500"/><line x1="160" y1="0" x2="160" y2="600"/>
+                <line x1="320" y1="0" x2="320" y2="600"/><line x1="480" y1="0" x2="480" y2="600"/>
+                <line x1="640" y1="0" x2="640" y2="600"/>
+              </g>
+              <polygon points="140,460 140,240 400,130 660,240 660,460" fill="none" stroke="#38bdf8" stroke-width="5"/>
+              <rect x="210" y="280" width="140" height="180" fill="rgba(56,189,248,0.14)" stroke="#7dd3fc" stroke-width="3"/>
+              <rect x="430" y="280" width="160" height="110" fill="rgba(56,189,248,0.14)" stroke="#7dd3fc" stroke-width="3"/>
+              <line x1="90" y1="460" x2="710" y2="460" stroke="#f8fafc" stroke-width="4"/>
+              <text x="140" y="515" font-family="monospace" font-size="18" fill="#7dd3fc">ELEVATION A-01 // SCALE 1:50</text>
+            `)
+          },
+          {
+            title: 'Mobile UI Wireframe Card',
+            tag: 'Wireframe • UX',
+            caption: 'Onboarding Screen Wireframe',
+            src: makeSvgDataUrl(`
+              <rect width="800" height="600" fill="#f3e8ff"/>
+              <rect x="265" y="45" width="270" height="510" rx="34" fill="#ffffff" stroke="#7c3aed" stroke-width="5"/>
+              <rect x="355" y="68" width="90" height="10" rx="5" fill="#cbd5e1"/>
+              <rect x="295" y="105" width="210" height="150" rx="18" fill="#ede9fe"/>
+              <circle cx="400" cy="180" r="38" fill="#8b5cf6"/>
+              <rect x="295" y="282" width="175" height="18" rx="9" fill="#1e293b"/>
+              <rect x="295" y="314" width="210" height="12" rx="6" fill="#94a3b8"/>
+              <rect x="295" y="336" width="190" height="12" rx="6" fill="#94a3b8"/>
+              <rect x="295" y="382" width="210" height="44" rx="12" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="2"/>
+              <rect x="295" y="455" width="210" height="48" rx="14" fill="#7c3aed"/>
+              <text x="400" y="485" font-family="sans-serif" font-size="17" font-weight="700" fill="#ffffff" text-anchor="middle">Get Started</text>
+            `)
+          },
+          {
+            title: 'Sprint Roadmap Matrix',
+            tag: 'Planning • Kanban',
+            caption: 'Q3 Milestone Priorities',
+            src: makeSvgDataUrl(`
+              <rect width="800" height="600" fill="#ecfdf5"/>
+              <rect x="55" y="55" width="215" height="490" rx="18" fill="#ffffff" stroke="#a7f3d0" stroke-width="3"/>
+              <rect x="292" y="55" width="215" height="490" rx="18" fill="#ffffff" stroke="#a7f3d0" stroke-width="3"/>
+              <rect x="530" y="55" width="215" height="490" rx="18" fill="#ffffff" stroke="#a7f3d0" stroke-width="3"/>
+              <text x="80" y="98" font-family="sans-serif" font-size="19" font-weight="700" fill="#065f46">BACKLOG</text>
+              <text x="317" y="98" font-family="sans-serif" font-size="19" font-weight="700" fill="#0369a1">IN PROGRESS</text>
+              <text x="555" y="98" font-family="sans-serif" font-size="19" font-weight="700" fill="#4338ca">SHIPPED</text>
+              <rect x="75" y="122" width="175" height="82" rx="12" fill="#fef08a"/>
+              <rect x="75" y="220" width="175" height="82" rx="12" fill="#fef08a"/>
+              <rect x="312" y="122" width="175" height="96" rx="12" fill="#bae6fd"/>
+              <rect x="550" y="122" width="175" height="82" rx="12" fill="#bbf7d0"/>
+              <rect x="550" y="220" width="175" height="82" rx="12" fill="#bbf7d0"/>
+              <rect x="550" y="318" width="175" height="82" rx="12" fill="#bbf7d0"/>
+            `)
+          },
+          {
+            title: 'Sunset Horizon Abstract',
+            tag: 'Artwork • Inspiration',
+            caption: 'Warm Gradient Visual Ref',
+            src: makeSvgDataUrl(`
+              <defs>
+                <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#312e81"/>
+                  <stop offset="52%" stop-color="#db2777"/>
+                  <stop offset="100%" stop-color="#f59e0b"/>
+                </linearGradient>
+              </defs>
+              <rect width="800" height="600" fill="url(#sky)"/>
+              <circle cx="400" cy="340" r="120" fill="#fef08a" opacity="0.92"/>
+              <path d="M0 410 Q220 350 420 405 T800 390 L800 600 L0 600 Z" fill="#1e1b4b"/>
+              <path d="M0 465 Q260 420 520 470 T800 455 L800 600 L0 600 Z" fill="#0f172a"/>
+            `)
+          }
+        ];
+      }
+
+      const CURATED_SAMPLES = buildCuratedGalleryItems();
+
+      function getStarterNotes() {
+        const cx = Math.max(120, window.innerWidth / 2 - 330);
+        const cy = Math.max(140, window.innerHeight / 2 - 110);
+        return [
+          {
+            id: uid(),
+            x: cx,
+            y: cy,
+            w: 210,
+            h: 190,
+            color: '#fef08a',
+            text: 'Welcome! 👋\nDrag me around or click inside to edit my text.',
+            z: 1
+          },
+          {
+            id: uid(),
+            x: cx + 240,
+            y: cy - 20,
+            w: 210,
+            h: 190,
+            color: '#bae6fd',
+            text: 'Open Gallery (I), paste (Ctrl+V), or drag & drop images directly onto the board!',
+            z: 2
+          },
+          {
+            id: uid(),
+            x: cx + 480,
+            y: cy + 15,
+            w: 210,
+            h: 190,
+            color: '#bbf7d0',
+            text: "Click 'Export PNG' in the top-right to download your board, notes & images together.",
+            z: 3
+          }
+        ];
+      }
+
+      function init() {
+        resizeCanvas();
+        populateCuratedGallery();
+        loadFromStorage();
+        initLiveCollaboration();
+        renderAllItems();
+        renderCanvas();
+        updateCameraTransform();
+        updateHistoryButtons();
+        updatePresenceUI();
+        bindEvents();
+      }
+
+      function uid() {
+        return 'id_' + Math.random().toString(36).slice(2, 10);
+      }
+
+      function snapValue(val) {
+        if (!state.snapToGrid) return Math.round(val);
+        const grid = 24;
+        return Math.round(val / grid) * grid;
+      }
+
+      /* =========================================================================
+         4. LIVE MULTI-USER ROOM SYNC & PERSISTENCE
+      ========================================================================= */
+      function broadcastMessage(type, payload) {
+        if (!liveChannel) return;
+        try {
+          liveChannel.postMessage({
+            senderId: CLIENT_ID,
+            type,
+            ...payload
+          });
+        } catch (err) { /* ignore serialization edge cases */ }
+      }
+
+      function syncBoardState(skipBroadcast = false) {
+        try {
+          const payload = {
+            title: state.title,
+            notes: state.notes,
+            shapes: state.shapes,
+            connectors: state.connectors,
+            images: state.images,
+            strokes: state.strokes,
+            snapToGrid: state.snapToGrid,
+            connectorStyle: state.connectorStyle
+          };
+          localStorage.setItem(ROOM_STORAGE_KEY, JSON.stringify(payload));
+          saveText.textContent = 'Saving...';
+          clearTimeout(saveStatusTimer);
+          saveStatusTimer = setTimeout(() => {
+            saveText.textContent = 'Saved locally';
+          }, 600);
+        } catch (err) {
+          saveText.textContent = 'Storage full';
+        }
+
+        if (!skipBroadcast) {
+          broadcastMessage('state_sync', {
+            title: state.title,
+            notes: state.notes,
+            shapes: state.shapes,
+            connectors: state.connectors,
+            images: state.images,
+            strokes: state.strokes,
+            peerName: state.userName,
+            peerColor: CLIENT_COLOR
+          });
+        }
+      }
+
+      function loadFromStorage() {
+        try {
+          const raw = localStorage.getItem(ROOM_STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            state.title = parsed.title || 'Project Brainstorm Board';
+            state.notes = Array.isArray(parsed.notes) ? parsed.notes : [];
+            state.shapes = Array.isArray(parsed.shapes) ? parsed.shapes : [];
+            state.connectors = Array.isArray(parsed.connectors) ? parsed.connectors : [];
+            state.images = Array.isArray(parsed.images) ? parsed.images : [];
+            state.strokes = Array.isArray(parsed.strokes) ? parsed.strokes : [];
+            state.snapToGrid = Boolean(parsed.snapToGrid);
+            state.connectorStyle = parsed.connectorStyle === 'straight' ? 'straight' : 'curved';
+            boardTitleInput.value = state.title;
+            updateModeChips();
+            recalculateTopZ();
+            return;
+          }
+        } catch (err) { /* fall back to starter notes */ }
+
+        state.notes = getStarterNotes();
+        recalculateTopZ();
+        syncBoardState(true);
+      }
+
+      function recalculateTopZ() {
+        let maxZ = 10;
+        [...state.notes, ...state.shapes, ...state.images].forEach(item => {
+          if (typeof item.z === 'number' && item.z > maxZ) maxZ = item.z;
+        });
+        state.topZ = maxZ + 1;
+      }
+
+      function initLiveCollaboration() {
+        document.getElementById('room-code-display').textContent = ROOM_ID;
+        document.getElementById('user-display-name').value = state.userName;
+        updateInviteLinkInput();
+
+        if ('BroadcastChannel' in window) {
+          liveChannel = new BroadcastChannel('canvasflow_room_' + ROOM_ID);
+          liveChannel.onmessage = event => {
+            const msg = event.data;
+            if (!msg || msg.senderId === CLIENT_ID) return;
+
+            if (msg.type === 'hello') {
+              state.peers[msg.senderId] = {
+                name: msg.name || 'Friend',
+                color: msg.color || '#8b5cf6',
+                x: 240,
+                y: 200,
+                lastSeen: Date.now()
+              };
+              updatePresenceUI();
+              broadcastMessage('state_sync', {
+                title: state.title,
+                notes: state.notes,
+                shapes: state.shapes,
+                connectors: state.connectors,
+                images: state.images,
+                strokes: state.strokes,
+                peerName: state.userName,
+                peerColor: CLIENT_COLOR
+              });
+            } else if (msg.type === 'cursor') {
+              state.peers[msg.senderId] = {
+                name: msg.name || 'Friend',
+                color: msg.color || '#8b5cf6',
+                x: msg.x,
+                y: msg.y,
+                lastSeen: Date.now()
+              };
+              renderRemoteCursors();
+              updatePresenceUI();
+            } else if (msg.type === 'state_sync') {
+              if (msg.peerName) {
+                state.peers[msg.senderId] = {
+                  ...(state.peers[msg.senderId] || { x: 260, y: 200 }),
+                  name: msg.peerName,
+                  color: msg.peerColor || '#8b5cf6',
+                  lastSeen: Date.now()
+                };
+              }
+              if (typeof msg.title === 'string') {
+                state.title = msg.title;
+                boardTitleInput.value = state.title;
+              }
+              state.notes = Array.isArray(msg.notes) ? msg.notes : state.notes;
+              state.shapes = Array.isArray(msg.shapes) ? msg.shapes : state.shapes;
+              state.connectors = Array.isArray(msg.connectors) ? msg.connectors : state.connectors;
+              state.images = Array.isArray(msg.images) ? msg.images : state.images;
+              state.strokes = Array.isArray(msg.strokes) ? msg.strokes : state.strokes;
+              recalculateTopZ();
+              renderAllItems();
+              renderCanvas();
+              updatePresenceUI();
+            } else if (msg.type === 'bye') {
+              delete state.peers[msg.senderId];
+              renderRemoteCursors();
+              updatePresenceUI();
+            }
+          };
+
+          broadcastMessage('hello', { name: state.userName, color: CLIENT_COLOR });
+          window.addEventListener('beforeunload', () => {
+            broadcastMessage('bye', {});
+          });
+
+          setInterval(() => {
+            const now = Date.now();
+            let changed = false;
+            Object.keys(state.peers).forEach(pid => {
+              if (now - state.peers[pid].lastSeen > 15000) {
+                delete state.peers[pid];
+                changed = true;
+              }
+            });
+            if (changed) {
+              renderRemoteCursors();
+              updatePresenceUI();
+            }
+          }, 5000);
+        }
+      }
+
+      function updateInviteLinkInput() {
+        const url = new URL(window.location.href);
+        url.hash = 'room=' + ROOM_ID;
+        document.getElementById('invite-share-link').value = url.toString();
+      }
+
+      function updatePresenceUI() {
+        const activePeers = Object.values(state.peers);
+        const total = 1 + activePeers.length;
+        const peerLabel = document.getElementById('peer-count-label');
+        if (peerLabel) {
+          peerLabel.textContent = total === 1 ? '1 person in room' : `${total} people in room`;
+        }
+
+        avatarStack.innerHTML = '';
+        const myInitials = (state.userName || 'You').slice(0, 3);
+        const meEl = document.createElement('div');
+        meEl.className = 'avatar';
+        meEl.style.background = CLIENT_COLOR;
+        meEl.title = `${state.userName} (You)`;
+        meEl.textContent = myInitials;
+        avatarStack.appendChild(meEl);
+
+        activePeers.forEach(peer => {
+          const el = document.createElement('div');
+          el.className = 'avatar';
+          el.style.background = peer.color || '#8b5cf6';
+          el.title = peer.name;
+          el.textContent = (peer.name || 'F').slice(0, 2).toUpperCase();
+          avatarStack.appendChild(el);
+        });
+      }
+
+      function renderRemoteCursors() {
+        remoteCursorsLayer.innerHTML = '';
+        Object.entries(state.peers).forEach(([id, peer]) => {
+          const el = document.createElement('div');
+          el.className = 'remote-cursor';
+          el.dataset.peerId = id;
+          el.style.transform = `translate(${peer.x}px, ${peer.y}px)`;
+          el.innerHTML = `
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="${peer.color}" stroke="#ffffff" stroke-width="2">
+              <path d="M4 3l16 8.5-7 2-2.5 7L4 3z"/>
+            </svg>
+            <div class="remote-cursor-tag" style="background:${peer.color};">${escapeHtml(peer.name)}</div>
+          `;
+          remoteCursorsLayer.appendChild(el);
+        });
+      }
+
+      /* =========================================================================
+         5. UNDO / REDO HISTORY SNAPSHOTS
+      ========================================================================= */
+      function pushHistory() {
+        const snapshot = JSON.stringify({
+          notes: state.notes,
+          shapes: state.shapes,
+          connectors: state.connectors,
+          images: state.images,
+          strokes: state.strokes
+        });
+        if (state.history.length > 0 && state.history[state.history.length - 1] === snapshot) {
+          return;
+        }
+        state.history.push(snapshot);
+        if (state.history.length > 40) state.history.shift();
+        state.redoStack = [];
+        updateHistoryButtons();
+      }
+
+      function undo() {
+        if (state.history.length === 0) return;
+        const current = JSON.stringify({
+          notes: state.notes,
+          shapes: state.shapes,
+          connectors: state.connectors,
+          images: state.images,
+          strokes: state.strokes
+        });
+        state.redoStack.push(current);
+        const prev = JSON.parse(state.history.pop());
+        applySnapshot(prev);
+        showToast('Undid last action');
+      }
+
+      function redo() {
+        if (state.redoStack.length === 0) return;
+        const current = JSON.stringify({
+          notes: state.notes,
+          shapes: state.shapes,
+          connectors: state.connectors,
+          images: state.images,
+          strokes: state.strokes
+        });
+        state.history.push(current);
+        const next = JSON.parse(state.redoStack.pop());
+        applySnapshot(next);
+        showToast('Redid action');
+      }
+
+      function applySnapshot(snap) {
+        state.notes = snap.notes || [];
+        state.shapes = snap.shapes || [];
+        state.connectors = snap.connectors || [];
+        state.images = snap.images || [];
+        state.strokes = snap.strokes || [];
+        state.selectedItem = null;
+        recalculateTopZ();
+        renderAllItems();
+        renderCanvas();
+        updateHistoryButtons();
+        syncBoardState();
+      }
+
+      function updateHistoryButtons() {
+        btnUndo.disabled = state.history.length === 0;
+        btnRedo.disabled = state.redoStack.length === 0;
+      }
+
+      /* =========================================================================
+         6. COORDINATES, CAMERA & VIEWPORT TRANSFORM
+      ========================================================================= */
+      function screenToWorld(clientX, clientY) {
+        return {
+          x: (clientX - state.camera.x) / state.camera.zoom,
+          y: (clientY - state.camera.y) / state.camera.zoom
+        };
+      }
+
+      function getViewportCenterWorld() {
+        return screenToWorld(window.innerWidth / 2, window.innerHeight / 2);
+      }
+
+      function updateCameraTransform() {
+        const { x, y, zoom } = state.camera;
+        world.style.transform = `translate(${x}px, ${y}px) scale(${zoom})`;
+        const gridSize = 24 * zoom;
+        viewport.style.backgroundSize = `${gridSize}px ${gridSize}px`;
+        viewport.style.backgroundPosition = `${x}px ${y}px`;
+        zoomReadout.textContent = `${Math.round(zoom * 100)}%`;
+        renderCanvas();
+      }
+
+      function setZoom(newZoom, pivotScreenX = window.innerWidth / 2, pivotScreenY = window.innerHeight / 2) {
+        const clamped = Math.min(2.5, Math.max(0.3, newZoom));
+        const worldBefore = screenToWorld(pivotScreenX, pivotScreenY);
+        state.camera.zoom = clamped;
+        state.camera.x = pivotScreenX - worldBefore.x * clamped;
+        state.camera.y = pivotScreenY - worldBefore.y * clamped;
+        updateCameraTransform();
+      }
+
+      function setTool(toolName) {
+        state.tool = toolName;
+        document.querySelectorAll('[data-tool]').forEach(btn => {
+          btn.classList.toggle('active', btn.dataset.tool === toolName);
+        });
+
+        const isDrawTool = ['pen', 'highlighter', 'eraser'].includes(toolName);
+        canvas.classList.toggle('interactive', isDrawTool);
+        document.body.classList.toggle('connect-mode', toolName === 'connect');
+
+        viewport.classList.remove('cursor-pan', 'cursor-panning', 'cursor-draw');
+        if (toolName === 'pan') {
+          viewport.classList.add('cursor-pan');
+        } else if (isDrawTool) {
+          viewport.classList.add('cursor-draw');
+        }
+      }
+
+      /* =========================================================================
+         7. HIGH-DPI CANVAS FREEHAND DRAWING & ERASER
+      ========================================================================= */
+      function resizeCanvas() {
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.floor(window.innerWidth * dpr);
+        canvas.height = Math.floor(window.innerHeight * dpr);
+        canvas.style.width = `${window.innerWidth}px`;
+        canvas.style.height = `${window.innerHeight}px`;
+        renderCanvas();
+      }
+
+      function renderCanvas() {
+        const dpr = window.devicePixelRatio || 1;
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+
+        ctx.translate(state.camera.x, state.camera.y);
+        ctx.scale(state.camera.zoom, state.camera.zoom);
+
+        const allStrokes = currentStroke ? [...state.strokes, currentStroke] : state.strokes;
+        for (const stroke of allStrokes) {
+          drawStrokeOnContext(ctx, stroke);
+        }
+        ctx.restore();
+      }
+
+      function drawStrokeOnContext(context, stroke) {
+        if (!stroke || !stroke.points || stroke.points.length === 0) return;
+        context.save();
+        context.lineCap = 'round';
+        context.lineJoin = 'round';
+        context.strokeStyle = stroke.color;
+
+        if (stroke.mode === 'highlighter') {
+          context.globalAlpha = 0.34;
+          context.lineWidth = stroke.size * 3.2;
+        } else {
+          context.globalAlpha = 1;
+          context.lineWidth = stroke.size;
+        }
+
+        const pts = stroke.points;
+        context.beginPath();
+        if (pts.length === 1) {
+          context.fillStyle = stroke.color;
+          context.arc(pts[0].x, pts[0].y, context.lineWidth / 2, 0, Math.PI * 2);
+          context.fill();
+        } else {
+          context.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length - 1; i++) {
+            const midX = (pts[i].x + pts[i + 1].x) / 2;
+            const midY = (pts[i].y + pts[i + 1].y) / 2;
+            context.quadraticCurveTo(pts[i].x, pts[i].y, midX, midY);
+          }
+          const last = pts[pts.length - 1];
+          context.lineTo(last.x, last.y);
+          context.stroke();
+        }
+        context.restore();
+      }
+
+      function eraseStrokesNear(worldPt) {
+        const radius = Math.max(14, state.strokeSize * 2.4);
+        const beforeCount = state.strokes.length;
+        state.strokes = state.strokes.filter(stroke => {
+          return !stroke.points.some(p => Math.hypot(p.x - worldPt.x, p.y - worldPt.y) <= radius);
+        });
+        if (state.strokes.length !== beforeCount) {
+          renderCanvas();
+          syncBoardState();
+        }
+      }
+
+      /* =========================================================================
+         8. STICKY NOTES, FLOWCHART SHAPES, CONNECTORS & IMAGES
+      ========================================================================= */
+      function addStickyNote(worldX, worldY, initialText = '', color = '#fef08a') {
+        pushHistory();
+        const center = getViewportCenterWorld();
+        const x = snapValue(typeof worldX === 'number' ? worldX : center.x - 105 + (Math.random() * 40 - 20));
+        const y = snapValue(typeof worldY === 'number' ? worldY : center.y - 95 + (Math.random() * 40 - 20));
+        const note = {
+          id: uid(),
+          x,
+          y,
+          w: 210,
+          h: 190,
+          color,
+          text: initialText,
+          z: ++state.topZ
+        };
+        state.notes.push(note);
+        state.selectedItem = { type: 'note', id: note.id };
+        renderAllItems();
+        syncBoardState();
+
+        const el = notesLayer.querySelector(`[data-note-id="${note.id}"] textarea`);
+        if (el) el.focus();
+      }
+
+      function addFlowShape(kind = 'rect', worldX, worldY, text = '') {
+        pushHistory();
+        const center = getViewportCenterWorld();
+        const defaults = {
+          rect: { w: 176, h: 86, label: 'Process Step', bg: '#eff6ff', border: '#2563eb' },
+          diamond: { w: 148, h: 148, label: 'Decision?', bg: '#fffbeb', border: '#d97706' },
+          pill: { w: 164, h: 72, label: 'Start / End', bg: '#ecfdf5', border: '#059669' }
+        };
+        const cfg = defaults[kind] || defaults.rect;
+        const shape = {
+          id: uid(),
+          kind,
+          x: snapValue(typeof worldX === 'number' ? worldX : center.x - cfg.w / 2),
+          y: snapValue(typeof worldY === 'number' ? worldY : center.y - cfg.h / 2),
+          w: cfg.w,
+          h: cfg.h,
+          text: text || cfg.label,
+          bg: cfg.bg,
+          border: cfg.border,
+          z: ++state.topZ
+        };
+        state.shapes.push(shape);
+        state.selectedItem = { type: 'shape', id: shape.id };
+        setTool('select');
+        renderAllItems();
+        syncBoardState();
+      }
+
+      function insertFlowchartTemplate() {
+        pushHistory();
+        const center = getViewportCenterWorld();
+        const baseX = snapValue(center.x - 270);
+        const baseY = snapValue(center.y - 90);
+
+        const s1 = { id: uid(), kind: 'pill', x: baseX, y: baseY + 24, w: 144, h: 68, text: 'User Idea', bg: '#ecfdf5', border: '#059669', z: ++state.topZ };
+        const s2 = { id: uid(), kind: 'diamond', x: baseX + 205, y: baseY - 12, w: 140, h: 140, text: 'Approved?', bg: '#fffbeb', border: '#d97706', z: ++state.topZ };
+        const s3 = { id: uid(), kind: 'rect', x: baseX + 410, y: baseY + 18, w: 168, h: 80, text: 'Build Prototype', bg: '#eff6ff', border: '#2563eb', z: ++state.topZ };
+
+        state.shapes.push(s1, s2, s3);
+        state.connectors.push(
+          { id: uid(), fromId: s1.id, fromPort: 'right', toId: s2.id, toPort: 'left', label: '' },
+          { id: uid(), fromId: s2.id, fromPort: 'right', toId: s3.id, toPort: 'left', label: 'Yes' }
+        );
+        renderAllItems();
+        syncBoardState();
+        showToast('Inserted mini flowchart');
+      }
+
+      function autoArrangeShapes() {
+        if (state.shapes.length === 0) {
+          showToast('Add shapes first to auto-arrange');
+          return;
+        }
+        pushHistory();
+        const sorted = [...state.shapes].sort((a, b) => a.x - b.x || a.y - b.y);
+        const startX = sorted[0].x;
+        const startY = sorted[0].y;
+        const cols = Math.min(4, Math.max(2, Math.ceil(Math.sqrt(sorted.length))));
+
+        sorted.forEach((shape, idx) => {
+          const col = idx % cols;
+          const row = Math.floor(idx / cols);
+          shape.x = snapValue(startX + col * 230);
+          shape.y = snapValue(startY + row * 170);
+        });
+        renderAllItems();
+        syncBoardState();
+        showToast('Arranged shapes into clean grid');
+      }
+
+      function addImageCard(src, caption = '', worldX, worldY) {
+        if (!src) return;
+        pushHistory();
+        const center = getViewportCenterWorld();
+        const card = {
+          id: uid(),
+          x: snapValue(typeof worldX === 'number' ? worldX : center.x - 130 + (Math.random() * 30 - 15)),
+          y: snapValue(typeof worldY === 'number' ? worldY : center.y - 105 + (Math.random() * 30 - 15)),
+          w: 260,
+          h: 215,
+          src,
+          caption,
+          z: ++state.topZ
+        };
+        state.images.push(card);
+        state.selectedItem = { type: 'image', id: card.id };
+        setTool('select');
+        renderAllItems();
+        syncBoardState();
+      }
+
+      function deleteItem(type, id) {
+        pushHistory();
+        if (type === 'note') {
+          state.notes = state.notes.filter(n => n.id !== id);
+        } else if (type === 'image') {
+          state.images = state.images.filter(img => img.id !== id);
+        } else if (type === 'shape') {
+          state.shapes = state.shapes.filter(s => s.id !== id);
+          state.connectors = state.connectors.filter(c => c.fromId !== id && c.toId !== id);
+        } else if (type === 'connector') {
+          state.connectors = state.connectors.filter(c => c.id !== id);
+        }
+        if (state.selectedItem && state.selectedItem.id === id) {
+          state.selectedItem = null;
+        }
+        renderAllItems();
+        syncBoardState();
+      }
+
+      function duplicateItem(type, id) {
+        pushHistory();
+        if (type === 'note') {
+          const src = state.notes.find(n => n.id === id);
+          if (!src) return;
+          const copy = { ...src, id: uid(), x: src.x + 28, y: src.y + 28, z: ++state.topZ };
+          state.notes.push(copy);
+          state.selectedItem = { type: 'note', id: copy.id };
+        } else if (type === 'shape') {
+          const src = state.shapes.find(s => s.id === id);
+          if (!src) return;
+          const copy = { ...src, id: uid(), x: src.x + 28, y: src.y + 28, z: ++state.topZ };
+          state.shapes.push(copy);
+          state.selectedItem = { type: 'shape', id: copy.id };
+        } else if (type === 'image') {
+          const src = state.images.find(img => img.id === id);
+          if (!src) return;
+          const copy = { ...src, id: uid(), x: src.x + 28, y: src.y + 28, z: ++state.topZ };
+          state.images.push(copy);
+          state.selectedItem = { type: 'image', id: copy.id };
+        }
+        renderAllItems();
+        syncBoardState();
+      }
+
+      function bringToFront(type, id) {
+        const list = type === 'note' ? state.notes : type === 'shape' ? state.shapes : state.images;
+        const item = list.find(i => i.id === id);
+        if (item) {
+          item.z = ++state.topZ;
+        }
+      }
+
+      /* =========================================================================
+         9. RENDER DOM ITEMS & SVG FLOWCHART CONNECTORS
+      ========================================================================= */
+      function renderAllItems() {
+        notesLayer.innerHTML = '';
+
+        // Render Sticky Notes
+        for (const note of state.notes) {
+          const isSelected = state.selectedItem?.type === 'note' && state.selectedItem?.id === note.id;
+          const el = document.createElement('div');
+          el.className = `sticky-note${isSelected ? ' selected' : ''}`;
+          el.dataset.noteId = note.id;
+          el.style.left = `${note.x}px`;
+          el.style.top = `${note.y}px`;
+          el.style.width = `${note.w}px`;
+          el.style.height = `${note.h}px`;
+          el.style.backgroundColor = note.color;
+          el.style.zIndex = note.z || 1;
+
+          const swatchesHtml = NOTE_COLORS.map(c =>
+            `<button class="note-swatch${c.hex === note.color ? ' active' : ''}" data-note-color="${c.hex}" style="background:${c.hex};" title="${c.name}"></button>`
+          ).join('');
+
+          el.innerHTML = `
+            <div class="note-toolbar">
+              ${swatchesHtml}
+              <div class="note-divider"></div>
+              <button class="note-action-btn" data-dup-note="${note.id}" title="Duplicate Note">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+              <button class="note-action-btn delete" data-del-note="${note.id}" title="Delete Note">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/></svg>
+              </button>
+            </div>
+            <div class="note-drag-strip"><div class="note-drag-dots"></div></div>
+            <textarea class="note-content" placeholder="Write a note...">${escapeHtml(note.text)}</textarea>
+            <div class="note-resize-handle" title="Drag to resize">
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M11 5L5 11M11 9L9 11"/></svg>
+            </div>
+          `;
+
+          attachItemEvents(el, 'note', note.id);
+          const textarea = el.querySelector('textarea');
+          textarea.addEventListener('pointerdown', e => e.stopPropagation());
+          textarea.addEventListener('focus', () => {
+            selectSingleItem('note', note.id, false);
+          });
+          textarea.addEventListener('input', e => {
+            note.text = e.target.value;
+            syncBoardState();
+          });
+
+          notesLayer.appendChild(el);
+        }
+
+        // Render Flowchart Shapes
+        for (const shape of state.shapes) {
+          const isSelected = state.selectedItem?.type === 'shape' && state.selectedItem?.id === shape.id;
+          const el = document.createElement('div');
+          el.className = `flow-shape kind-${shape.kind}${isSelected ? ' selected' : ''}`;
+          el.dataset.shapeId = shape.id;
+          el.style.left = `${shape.x}px`;
+          el.style.top = `${shape.y}px`;
+          el.style.width = `${shape.w}px`;
+          el.style.height = `${shape.h}px`;
+          el.style.zIndex = shape.z || 1;
+
+          const swatchesHtml = SHAPE_COLORS.map(c =>
+            `<button class="note-swatch${c.bg === shape.bg ? ' active' : ''}" data-shape-bg="${c.bg}" data-shape-border="${c.border}" style="background:${c.bg};border-color:${c.border};" title="${c.name}"></button>`
+          ).join('');
+
+          el.innerHTML = `
+            <div class="note-toolbar">
+              ${swatchesHtml}
+              <div class="note-divider"></div>
+              <button class="note-action-btn" data-dup-shape="${shape.id}" title="Duplicate Shape">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+              <button class="note-action-btn delete" data-del-shape="${shape.id}" title="Delete Shape">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/></svg>
+              </button>
+            </div>
+            <div class="flow-shape-body" style="background:${shape.bg};border-color:${isSelected ? 'var(--accent)' : shape.border};"></div>
+            <textarea class="flow-shape-text" rows="2" placeholder="Label...">${escapeHtml(shape.text)}</textarea>
+            <div class="shape-port top" data-port="top" title="Drag to connect"></div>
+            <div class="shape-port right" data-port="right" title="Drag to connect"></div>
+            <div class="shape-port bottom" data-port="bottom" title="Drag to connect"></div>
+            <div class="shape-port left" data-port="left" title="Drag to connect"></div>
+            <div class="note-resize-handle" title="Drag to resize">
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M11 5L5 11M11 9L9 11"/></svg>
+            </div>
+          `;
+
+          attachItemEvents(el, 'shape', shape.id);
+          const textarea = el.querySelector('textarea');
+          textarea.addEventListener('pointerdown', e => e.stopPropagation());
+          textarea.addEventListener('focus', () => selectSingleItem('shape', shape.id, false));
+          textarea.addEventListener('input', e => {
+            shape.text = e.target.value;
+            syncBoardState();
+          });
+
+          el.querySelectorAll('.shape-port').forEach(portEl => {
+            portEl.addEventListener('pointerdown', e => {
+              e.stopPropagation();
+              const pt = getPortWorldPosition(shape, portEl.dataset.port);
+              activeConnectorDraft = {
+                fromId: shape.id,
+                fromPort: portEl.dataset.port,
+                currentX: pt.x,
+                currentY: pt.y
+              };
+              renderConnectors();
+            });
+          });
+
+          notesLayer.appendChild(el);
+        }
+
+        // Render Image Cards
+        for (const imgCard of state.images) {
+          const isSelected = state.selectedItem?.type === 'image' && state.selectedItem?.id === imgCard.id;
+          const el = document.createElement('div');
+          el.className = `board-image-card${isSelected ? ' selected' : ''}`;
+          el.dataset.imageId = imgCard.id;
+          el.style.left = `${imgCard.x}px`;
+          el.style.top = `${imgCard.y}px`;
+          el.style.width = `${imgCard.w}px`;
+          el.style.height = `${imgCard.h}px`;
+          el.style.zIndex = imgCard.z || 1;
+
+          el.innerHTML = `
+            <div class="note-toolbar">
+              <button class="note-action-btn" data-dup-image="${imgCard.id}" title="Duplicate Image">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+              <button class="note-action-btn delete" data-del-image="${imgCard.id}" title="Delete Image">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/></svg>
+              </button>
+            </div>
+            <div class="board-image-frame">
+              <img src="${escapeHtml(imgCard.src)}" alt="${escapeHtml(imgCard.caption || 'Board image')}" />
+            </div>
+            <input type="text" class="board-image-caption" placeholder="Add caption..." value="${escapeHtml(imgCard.caption || '')}" />
+            <div class="note-resize-handle" title="Drag to resize">
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M11 5L5 11M11 9L9 11"/></svg>
+            </div>
+          `;
+
+          attachItemEvents(el, 'image', imgCard.id);
+          const capInput = el.querySelector('.board-image-caption');
+          capInput.addEventListener('pointerdown', e => e.stopPropagation());
+          capInput.addEventListener('focus', () => selectSingleItem('image', imgCard.id, false));
+          capInput.addEventListener('input', e => {
+            imgCard.caption = e.target.value;
+            syncBoardState();
+          });
+
+          notesLayer.appendChild(el);
+        }
+
+        renderConnectors();
+      }
+
+      function attachItemEvents(el, itemType, itemId) {
+        // Toolbar button clicks
+        el.querySelectorAll('[data-note-color]').forEach(btn => {
+          btn.addEventListener('pointerdown', e => e.stopPropagation());
+          btn.addEventListener('click', e => {
+            e.stopPropagation();
+            const note = state.notes.find(n => n.id === itemId);
+            if (note) {
+              pushHistory();
+              note.color = btn.dataset.noteColor;
+              renderAllItems();
+              syncBoardState();
+            }
+          });
+        });
+
+        el.querySelectorAll('[data-shape-bg]').forEach(btn => {
+          btn.addEventListener('pointerdown', e => e.stopPropagation());
+          btn.addEventListener('click', e => {
+            e.stopPropagation();
+            const shape = state.shapes.find(s => s.id === itemId);
+            if (shape) {
+              pushHistory();
+              shape.bg = btn.dataset.shapeBg;
+              shape.border = btn.dataset.shapeBorder;
+              renderAllItems();
+              syncBoardState();
+            }
+          });
+        });
+
+        el.querySelectorAll('[data-dup-note], [data-dup-shape], [data-dup-image]').forEach(btn => {
+          btn.addEventListener('pointerdown', e => e.stopPropagation());
+          btn.addEventListener('click', e => {
+            e.stopPropagation();
+            duplicateItem(itemType, itemId);
+          });
+        });
+
+        el.querySelectorAll('[data-del-note], [data-del-shape], [data-del-image]').forEach(btn => {
+          btn.addEventListener('pointerdown', e => e.stopPropagation());
+          btn.addEventListener('click', e => {
+            e.stopPropagation();
+            deleteItem(itemType, itemId);
+          });
+        });
+
+        // Resize handle
+        const resizeHandle = el.querySelector('.note-resize-handle');
+        if (resizeHandle) {
+          resizeHandle.addEventListener('pointerdown', e => {
+            e.stopPropagation();
+            const list = itemType === 'note' ? state.notes : itemType === 'shape' ? state.shapes : state.images;
+            const obj = list.find(i => i.id === itemId);
+            if (!obj) return;
+            selectSingleItem(itemType, itemId, true);
+            activeItemInteraction = {
+              itemType,
+              action: 'resize',
+              id: itemId,
+              startX: e.clientX,
+              startY: e.clientY,
+              origW: obj.w,
+              origH: obj.h,
+              moved: false
+            };
+          });
+        }
+
+        // Drag card
+        el.addEventListener('pointerdown', e => {
+          if (state.tool === 'pan' || isSpacePressed) return;
+          e.stopPropagation();
+
+          // If in connect mode on a shape, start a connector from its right port
+          if (state.tool === 'connect' && itemType === 'shape') {
+            const shape = state.shapes.find(s => s.id === itemId);
+            if (shape) {
+              const pt = getPortWorldPosition(shape, 'right');
+              activeConnectorDraft = { fromId: shape.id, fromPort: 'right', currentX: pt.x, currentY: pt.y };
+              renderConnectors();
+            }
+            return;
+          }
+
+          const list = itemType === 'note' ? state.notes : itemType === 'shape' ? state.shapes : state.images;
+          const obj = list.find(i => i.id === itemId);
+          if (!obj) return;
+
+          selectSingleItem(itemType, itemId, true);
+          el.classList.add('dragging');
+          activeItemInteraction = {
+            itemType,
+            action: 'drag',
+            id: itemId,
+            startX: e.clientX,
+            startY: e.clientY,
+            origX: obj.x,
+            origY: obj.y,
+            moved: false
+          };
+        });
+      }
+
+      function selectSingleItem(type, id, shouldReRender = true) {
+        const alreadySelected = state.selectedItem?.type === type && state.selectedItem?.id === id;
+        state.selectedItem = { type, id };
+        if (type !== 'connector') {
+          bringToFront(type, id);
+        }
+        if (shouldReRender && !alreadySelected) {
+          renderAllItems();
+        }
+      }
+
+      /* =========================================================================
+         10. FLOWCHART CONNECTOR GEOMETRY & SVG RENDERING
+      ========================================================================= */
+      function getPortWorldPosition(shape, port) {
+        const cx = shape.x + shape.w / 2;
+        const cy = shape.y + shape.h / 2;
+        switch (port) {
+          case 'top':    return { x: cx, y: shape.y };
+          case 'bottom': return { x: cx, y: shape.y + shape.h };
+          case 'left':   return { x: shape.x, y: cy };
+          case 'right':
+          default:       return { x: shape.x + shape.w, y: cy };
+        }
+      }
+
+      function computeConnectorPath(p1, port1, p2, port2) {
+        if (state.connectorStyle === 'straight') {
+          return `M ${p1.x} ${p1.y} L ${p2.x} ${p2.y}`;
+        }
+        const dist = Math.max(45, Math.hypot(p2.x - p1.x, p2.y - p1.y) * 0.42);
+        const dirOffset = (pt, port) => {
+          if (port === 'left') return { x: pt.x - dist, y: pt.y };
+          if (port === 'right') return { x: pt.x + dist, y: pt.y };
+          if (port === 'top') return { x: pt.x, y: pt.y - dist };
+          return { x: pt.x, y: pt.y + dist };
+        };
+        const c1 = dirOffset(p1, port1);
+        const c2 = dirOffset(p2, port2 || 'left');
+        return `M ${p1.x} ${p1.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${p2.x} ${p2.y}`;
+      }
+
+      function renderConnectors() {
+        const defs = connectorsLayer.querySelector('defs').outerHTML;
+        let svgMarkup = defs;
+
+        for (const conn of state.connectors) {
+          const fromShape = state.shapes.find(s => s.id === conn.fromId);
+          const toShape = state.shapes.find(s => s.id === conn.toId);
+          if (!fromShape || !toShape) continue;
+
+          const p1 = getPortWorldPosition(fromShape, conn.fromPort || 'right');
+          const p2 = getPortWorldPosition(toShape, conn.toPort || 'left');
+          const d = computeConnectorPath(p1, conn.fromPort || 'right', p2, conn.toPort || 'left');
+          const isSelected = state.selectedItem?.type === 'connector' && state.selectedItem?.id === conn.id;
+          const marker = isSelected ? 'url(#flow-arrow-active)' : 'url(#flow-arrow)';
+          const midX = (p1.x + p2.x) / 2;
+          const midY = (p1.y + p2.y) / 2 - 8;
+
+          svgMarkup += `
+            <g class="flow-connector-group${isSelected ? ' selected' : ''}" data-conn-id="${conn.id}">
+              <path class="flow-connector-hit" d="${d}"></path>
+              <path class="flow-connector-path" d="${d}" marker-end="${marker}"></path>
+              ${conn.label ? `<text class="flow-connector-label" x="${midX}" y="${midY}" text-anchor="middle">${escapeHtml(conn.label)}</text>` : ''}
+            </g>
+          `;
+        }
+
+        if (activeConnectorDraft) {
+          const fromShape = state.shapes.find(s => s.id === activeConnectorDraft.fromId);
+          if (fromShape) {
+            const p1 = getPortWorldPosition(fromShape, activeConnectorDraft.fromPort);
+            const p2 = { x: activeConnectorDraft.currentX, y: activeConnectorDraft.currentY };
+            const d = computeConnectorPath(p1, activeConnectorDraft.fromPort, p2, 'left');
+            svgMarkup += `
+              <path d="${d}" fill="none" stroke="#3b82f6" stroke-width="2.5" stroke-dasharray="6 4" marker-end="url(#flow-arrow-active)"></path>
+            `;
+          }
+        }
+
+        connectorsLayer.innerHTML = svgMarkup;
+
+        connectorsLayer.querySelectorAll('.flow-connector-group').forEach(group => {
+          group.addEventListener('pointerdown', e => {
+            e.stopPropagation();
+            state.selectedItem = { type: 'connector', id: group.dataset.connId };
+            renderAllItems();
+          });
+          group.addEventListener('dblclick', e => {
+            e.stopPropagation();
+            deleteItem('connector', group.dataset.connId);
+            showToast('Removed connector');
+          });
+        });
+      }
+
+      function findNearestShapePort(worldX, worldY, excludeShapeId) {
+        let best = null;
+        let bestDist = 42;
+        const ports = ['top', 'right', 'bottom', 'left'];
+        for (const shape of state.shapes) {
+          if (shape.id === excludeShapeId) continue;
+          for (const port of ports) {
+            const pt = getPortWorldPosition(shape, port);
+            const d = Math.hypot(pt.x - worldX, pt.y - worldY);
+            if (d < bestDist) {
+              bestDist = d;
+              best = { shapeId: shape.id, port };
+            }
+          }
+          // Also match if dropped anywhere inside the target shape body
+          if (
+            worldX >= shape.x && worldX <= shape.x + shape.w &&
+            worldY >= shape.y && worldY <= shape.y + shape.h
+          ) {
+            let closestPort = 'left';
+            let minP = Infinity;
+            for (const port of ports) {
+              const pt = getPortWorldPosition(shape, port);
+              const d = Math.hypot(pt.x - worldX, pt.y - worldY);
+              if (d < minP) { minP = d; closestPort = port; }
+            }
+            return { shapeId: shape.id, port: closestPort };
+          }
+        }
+        return best;
+      }
+
+      /* =========================================================================
+         11. GALLERY MODAL, FILE UPLOAD, PASTE & DRAG-DROP
+      ========================================================================= */
+      function populateCuratedGallery() {
+        curatedGalleryGrid.innerHTML = '';
+        CURATED_SAMPLES.forEach(sample => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'gallery-item';
+          btn.innerHTML = `
+            <img class="gallery-item-thumb" src="${sample.src}" alt="${escapeHtml(sample.title)}" />
+            <div class="gallery-item-meta">
+              <p class="gallery-item-title">${escapeHtml(sample.title)}</p>
+              <div class="gallery-item-tag">${escapeHtml(sample.tag)}</div>
+            </div>
+          `;
+          btn.addEventListener('click', () => {
+            addImageCard(sample.src, sample.caption);
+            galleryModal.classList.remove('open');
+            showToast(`Added "${sample.title}"`);
+          });
+          curatedGalleryGrid.appendChild(btn);
+        });
+      }
+
+      function handleImageFiles(fileList, worldX, worldY) {
+        const files = Array.from(fileList || []).filter(f => f.type.startsWith('image/'));
+        if (files.length === 0) return;
+        files.forEach((file, idx) => {
+          const reader = new FileReader();
+          reader.onload = ev => {
+            const offset = idx * 28;
+            addImageCard(
+              ev.target.result,
+              file.name.replace(/\.[^/.]+$/, ''),
+              typeof worldX === 'number' ? worldX + offset : undefined,
+              typeof worldY === 'number' ? worldY + offset : undefined
+            );
+          };
+          reader.readAsDataURL(file);
+        });
+        showToast(`Added ${files.length} image${files.length > 1 ? 's' : ''}`);
+      }
+
+      /* =========================================================================
+         12. EXPORT FULL BOARD TO HIGH-RES PNG & JSON BACKUP
+      ========================================================================= */
+      async function exportBoardToPng() {
+        showToast('Rendering PNG snapshot...');
+        const exportCanvas = document.createElement('canvas');
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        const scale = 2;
+        exportCanvas.width = w * scale;
+        exportCanvas.height = h * scale;
+        const ectx = exportCanvas.getContext('2d');
+        ectx.scale(scale, scale);
+
+        // Background + dot grid
+        ectx.fillStyle = '#f8fafc';
+        ectx.fillRect(0, 0, w, h);
+        ectx.fillStyle = '#cbd5e1';
+        const step = 24 * state.camera.zoom;
+        const startX = ((state.camera.x % step) + step) % step;
+        const startY = ((state.camera.y % step) + step) % step;
+        for (let gx = startX; gx < w; gx += step) {
+          for (let gy = startY; gy < h; gy += step) {
+            ectx.beginPath();
+            ectx.arc(gx, gy, 1.35 * state.camera.zoom, 0, Math.PI * 2);
+            ectx.fill();
+          }
+        }
+
+        ectx.save();
+        ectx.translate(state.camera.x, state.camera.y);
+        ectx.scale(state.camera.zoom, state.camera.zoom);
+
+        // Freehand strokes
+        for (const stroke of state.strokes) {
+          drawStrokeOnContext(ectx, stroke);
+        }
+
+        // Connectors
+        for (const conn of state.connectors) {
+          const fromShape = state.shapes.find(s => s.id === conn.fromId);
+          const toShape = state.shapes.find(s => s.id === conn.toId);
+          if (!fromShape || !toShape) continue;
+          const p1 = getPortWorldPosition(fromShape, conn.fromPort || 'right');
+          const p2 = getPortWorldPosition(toShape, conn.toPort || 'left');
+          const path = new Path2D(computeConnectorPath(p1, conn.fromPort || 'right', p2, conn.toPort || 'left'));
+          ectx.strokeStyle = '#475569';
+          ectx.lineWidth = 2.25;
+          ectx.stroke(path);
+        }
+
+        // Shapes
+        for (const shape of state.shapes) {
+          ectx.save();
+          ectx.fillStyle = shape.bg || '#ffffff';
+          ectx.strokeStyle = shape.border || '#334155';
+          ectx.lineWidth = 2;
+          roundRectPath(ectx, shape.x, shape.y, shape.w, shape.h, shape.kind === 'pill' ? shape.h / 2 : 12);
+          ectx.fill();
+          ectx.stroke();
+          ectx.fillStyle = '#0f172a';
+          ectx.font = '600 13.5px Inter, sans-serif';
+          ectx.textAlign = 'center';
+          ectx.textBaseline = 'middle';
+          drawWrappedText(ectx, shape.text || '', shape.x + shape.w / 2, shape.y + shape.h / 2, shape.w - 24, 18, true);
+          ectx.restore();
+        }
+
+        // Images
+        for (const imgCard of state.images) {
+          await new Promise(resolve => {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = () => {
+              ectx.save();
+              ectx.fillStyle = '#ffffff';
+              ectx.strokeStyle = '#e2e8f0';
+              ectx.lineWidth = 1.5;
+              roundRectPath(ectx, imgCard.x, imgCard.y, imgCard.w, imgCard.h, 14);
+              ectx.fill();
+              ectx.stroke();
+              ectx.drawImage(img, imgCard.x + 10, imgCard.y + 10, imgCard.w - 20, imgCard.h - 42);
+              if (imgCard.caption) {
+                ectx.fillStyle = '#334155';
+                ectx.font = '500 12px Inter, sans-serif';
+                ectx.textAlign = 'center';
+                ectx.fillText(imgCard.caption, imgCard.x + imgCard.w / 2, imgCard.y + imgCard.h - 14);
+              }
+              ectx.restore();
+              resolve();
+            };
+            img.onerror = () => resolve();
+            img.src = imgCard.src;
+          });
+        }
+
+        // Sticky Notes
+        for (const note of state.notes) {
+          ectx.save();
+          ectx.fillStyle = note.color || '#fef08a';
+          ectx.strokeStyle = 'rgba(15, 23, 42, 0.1)';
+          ectx.lineWidth = 1;
+          roundRectPath(ectx, note.x, note.y, note.w, note.h, 12);
+          ectx.fill();
+          ectx.stroke();
+          ectx.fillStyle = '#1e293b';
+          ectx.font = '16px Kalam, Inter, sans-serif';
+          ectx.textAlign = 'left';
+          ectx.textBaseline = 'top';
+          drawWrappedText(ectx, note.text || '', note.x + 16, note.y + 18, note.w - 32, 22, false);
+          ectx.restore();
+        }
+
+        ectx.restore();
+
+        const link = document.createElement('a');
+        const safeName = (state.title || 'canvasflow-board').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        link.download = `${safeName}.png`;
+        link.href = exportCanvas.toDataURL('image/png');
+        link.click();
+        showToast('Exported board as PNG');
+      }
+
+      function roundRectPath(c, x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        c.beginPath();
+        c.moveTo(x + radius, y);
+        c.arcTo(x + w, y, x + w, y + h, radius);
+        c.arcTo(x + w, y + h, x, y + h, radius);
+        c.arcTo(x, y + h, x, y, radius);
+        c.arcTo(x, y, x + w, y, radius);
+        c.closePath();
+      }
+
+      function drawWrappedText(c, text, x, y, maxWidth, lineHeight, centered) {
+        const paragraphs = String(text).split('\n');
+        const lines = [];
+        for (const para of paragraphs) {
+          const words = para.split(' ');
+          let line = '';
+          for (const word of words) {
+            const test = line ? `${line} ${word}` : word;
+            if (c.measureText(test).width > maxWidth && line) {
+              lines.push(line);
+              line = word;
+            } else {
+              line = test;
+            }
+          }
+          lines.push(line);
+        }
+        const totalH = lines.length * lineHeight;
+        let startY = centered ? y - totalH / 2 + lineHeight / 2 : y;
+        for (const l of lines) {
+          c.fillText(l, x, startY);
+          startY += lineHeight;
+        }
+      }
+
+      function exportBoardJson() {
+        const data = JSON.stringify({
+          title: state.title,
+          notes: state.notes,
+          shapes: state.shapes,
+          connectors: state.connectors,
+          images: state.images,
+          strokes: state.strokes
+        }, null, 2);
+        const blob = new Blob([data], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${(state.title || 'canvasflow').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('Downloaded JSON backup');
+      }
+
+      /* =========================================================================
+         13. SIMULATED CO-WORKER BOT & UI HELPERS
+      ========================================================================= */
+      function toggleSimCursor() {
+        state.simCursorActive = !state.simCursorActive;
+        ghostCursor.classList.toggle('visible', state.simCursorActive);
+        simCursorLabel.textContent = state.simCursorActive ? 'Stop Bot' : 'Sim Bot';
+
+        if (state.simCursorActive) {
+          let angle = 0;
+          const moveBot = () => {
+            const center = getViewportCenterWorld();
+            const bx = center.x + Math.cos(angle) * 210;
+            const by = center.y + Math.sin(angle * 1.4) * 130;
+            ghostCursor.style.transform = `translate(${bx}px, ${by}px)`;
+            angle += 0.35;
+          };
+          moveBot();
+          simCursorTimer = setInterval(moveBot, 450);
+          showToast('Maya (Bot) joined the canvas');
+        } else {
+          clearInterval(simCursorTimer);
+          simCursorTimer = null;
+          showToast('Stopped simulated cursor');
+        }
+      }
+
+      function openConfirmDialog(title, desc, confirmLabel, onConfirm) {
+        document.getElementById('modal-title').textContent = title;
+        document.getElementById('modal-desc').textContent = desc;
+        document.getElementById('modal-confirm').textContent = confirmLabel;
+        modalConfirmCallback = onConfirm;
+        confirmModal.classList.add('open');
+      }
+
+      function updateModeChips() {
+        const snapBtn = document.getElementById('btn-snap-grid');
+        snapBtn.textContent = `Snap: ${state.snapToGrid ? 'On' : 'Off'}`;
+        snapBtn.classList.toggle('active', state.snapToGrid);
+
+        const lineBtn = document.getElementById('btn-connector-style');
+        lineBtn.textContent = `Line: ${state.connectorStyle === 'curved' ? 'Curved' : 'Straight'}`;
+        lineBtn.classList.toggle('active', state.connectorStyle === 'curved');
+      }
+
+      let toastTimeout = null;
+      function showToast(message) {
+        toastEl.textContent = message;
+        toastEl.classList.add('show');
+        clearTimeout(toastTimeout);
+        toastTimeout = setTimeout(() => toastEl.classList.remove('show'), 2200);
+      }
+
+      function escapeHtml(str) {
+        return String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      /* =========================================================================
+         14. EVENT LISTENERS (POINTER, WHEEL, KEYBOARD, TOOLBARS)
+      ========================================================================= */
+      function bindEvents() {
+        window.addEventListener('resize', resizeCanvas);
+
+        // Board title input
+        boardTitleInput.addEventListener('input', e => {
+          state.title = e.target.value;
+          syncBoardState();
+        });
+
+        // Tool selection buttons
+        document.querySelectorAll('[data-tool]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            shapePopover.classList.remove('open');
+            setTool(btn.dataset.tool);
+          });
+        });
+
+        // Stroke color swatches
+        document.querySelectorAll('.stroke-swatch').forEach(btn => {
+          btn.addEventListener('click', () => {
+            document.querySelectorAll('.stroke-swatch').forEach(s => s.classList.remove('active'));
+            btn.classList.add('active');
+            state.strokeColor = btn.dataset.color;
+            if (!['pen', 'highlighter'].includes(state.tool)) {
+              setTool('pen');
+            }
+          });
+        });
+
+        // Stroke sizes
+        document.querySelectorAll('.size-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            document.querySelectorAll('.size-btn').forEach(s => s.classList.remove('active'));
+            btn.classList.add('active');
+            state.strokeSize = parseFloat(btn.dataset.size);
+          });
+        });
+
+        // Add Sticky Note
+        document.getElementById('btn-add-note').addEventListener('click', () => {
+          shapePopover.classList.remove('open');
+          setTool('select');
+          addStickyNote();
+        });
+
+        // Shapes Menu
+        document.getElementById('btn-shapes-menu').addEventListener('click', e => {
+          e.stopPropagation();
+          shapePopover.classList.toggle('open');
+        });
+
+        document.querySelectorAll('[data-add-shape]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            shapePopover.classList.remove('open');
+            addFlowShape(btn.dataset.addShape);
+          });
+        });
+
+        document.getElementById('btn-insert-flow-template').addEventListener('click', () => {
+          shapePopover.classList.remove('open');
+          insertFlowchartTemplate();
+        });
+
+        document.getElementById('btn-auto-layout-flow').addEventListener('click', () => {
+          shapePopover.classList.remove('open');
+          autoArrangeShapes();
+        });
+
+        // Gallery Modal
+        document.getElementById('btn-open-gallery').addEventListener('click', () => {
+          shapePopover.classList.remove('open');
+          galleryModal.classList.add('open');
+        });
+        document.getElementById('gallery-close').addEventListener('click', () => {
+          galleryModal.classList.remove('open');
+        });
+        document.getElementById('btn-upload-local').addEventListener('click', () => {
+          galleryFileInput.click();
+        });
+        galleryFileInput.addEventListener('change', e => {
+          handleImageFiles(e.target.files);
+          galleryFileInput.value = '';
+          galleryModal.classList.remove('open');
+        });
+        document.getElementById('btn-insert-url').addEventListener('click', () => {
+          const url = galleryUrlInput.value.trim();
+          if (!url) return;
+          addImageCard(url, 'Web Image');
+          galleryUrlInput.value = '';
+          galleryModal.classList.remove('open');
+        });
+
+        // Undo / Redo / Clear / Export
+        btnUndo.addEventListener('click', undo);
+        btnRedo.addEventListener('click', redo);
+
+        document.getElementById('btn-clear').addEventListener('click', () => {
+          openConfirmDialog(
+            'Clear the entire board?',
+            'This will remove all sticky notes, shapes, images, and drawings. You can use Undo (Ctrl+Z) right after.',
+            'Clear Board',
+            () => {
+              pushHistory();
+              state.notes = [];
+              state.shapes = [];
+              state.connectors = [];
+              state.images = [];
+              state.strokes = [];
+              state.selectedItem = null;
+              renderAllItems();
+              renderCanvas();
+              syncBoardState();
+              showToast('Board cleared');
+            }
+          );
+        });
+
+        document.getElementById('btn-reset-sample').addEventListener('click', () => {
+          openConfirmDialog(
+            'Reset to starter sample?',
+            'This replaces your current board with the default welcome sticky notes.',
+            'Reset Sample',
+            () => {
+              pushHistory();
+              state.notes = getStarterNotes();
+              state.shapes = [];
+              state.connectors = [];
+              state.images = [];
+              state.strokes = [];
+              state.selectedItem = null;
+              recalculateTopZ();
+              renderAllItems();
+              renderCanvas();
+              syncBoardState();
+              showToast('Loaded sample board');
+            }
+          );
+        });
+
+        document.getElementById('modal-cancel').addEventListener('click', () => {
+          confirmModal.classList.remove('open');
+        });
+        document.getElementById('modal-confirm').addEventListener('click', () => {
+          confirmModal.classList.remove('open');
+          if (typeof modalConfirmCallback === 'function') modalConfirmCallback();
+        });
+
+        document.getElementById('btn-export').addEventListener('click', exportBoardToPng);
+        document.getElementById('btn-export-json').addEventListener('click', exportBoardJson);
+        document.getElementById('btn-import-json').addEventListener('click', () => {
+          document.getElementById('import-json-input').click();
+        });
+        document.getElementById('import-json-input').addEventListener('change', e => {
+          const file = e.target.files?.[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = ev => {
+            try {
+              const parsed = JSON.parse(ev.target.result);
+              pushHistory();
+              if (parsed.title) {
+                state.title = parsed.title;
+                boardTitleInput.value = parsed.title;
+              }
+              applySnapshot(parsed);
+              showToast('Imported board JSON');
+            } catch (err) {
+              showToast('Invalid JSON file');
+            }
+          };
+          reader.readAsText(file);
+          e.target.value = '';
+        });
+
+        // Snap & Connector style toggles
+        document.getElementById('btn-snap-grid').addEventListener('click', () => {
+          state.snapToGrid = !state.snapToGrid;
+          updateModeChips();
+          syncBoardState();
+          showToast(`Grid snap ${state.snapToGrid ? 'enabled' : 'disabled'}`);
+        });
+
+        document.getElementById('btn-connector-style').addEventListener('click', () => {
+          state.connectorStyle = state.connectorStyle === 'curved' ? 'straight' : 'curved';
+          updateModeChips();
+          renderConnectors();
+          syncBoardState();
+        });
+
+        // Zoom controls
+        document.getElementById('btn-zoom-in').addEventListener('click', () => setZoom(state.camera.zoom + 0.15));
+        document.getElementById('btn-zoom-out').addEventListener('click', () => setZoom(state.camera.zoom - 0.15));
+        zoomReadout.addEventListener('click', () => {
+          state.camera = { x: 0, y: 0, zoom: 1 };
+          updateCameraTransform();
+          showToast('Reset view to 100%');
+        });
+
+        // Invite Modal & Bot Simulation
+        document.getElementById('btn-invite').addEventListener('click', () => {
+          updateInviteLinkInput();
+          updatePresenceUI();
+          inviteModal.classList.add('open');
+        });
+        document.getElementById('invite-close').addEventListener('click', () => inviteModal.classList.remove('open'));
+        document.getElementById('invite-done').addEventListener('click', () => inviteModal.classList.remove('open'));
+        document.getElementById('user-display-name').addEventListener('input', e => {
+          state.userName = e.target.value.trim() || 'You';
+          localStorage.setItem('canvasflow_username', state.userName);
+          updatePresenceUI();
+        });
+        document.getElementById('btn-copy-invite').addEventListener('click', async () => {
+          const linkInput = document.getElementById('invite-share-link');
+          try {
+            await navigator.clipboard.writeText(linkInput.value);
+            showToast('Invite link copied to clipboard');
+          } catch (err) {
+            linkInput.select();
+            document.execCommand('copy');
+            showToast('Invite link copied');
+          }
+        });
+        document.getElementById('btn-join-room').addEventListener('click', () => {
+          const code = document.getElementById('join-room-code').value.trim().toUpperCase();
+          if (!code) return;
+          const url = new URL(window.location.href);
+          url.hash = 'room=' + code;
+          window.location.href = url.toString();
+          window.location.reload();
+        });
+        document.getElementById('btn-open-guest-tab').addEventListener('click', () => {
+          const url = new URL(window.location.href);
+          url.hash = 'room=' + ROOM_ID;
+          window.open(url.toString(), '_blank');
+        });
+        document.getElementById('btn-sim-cursor').addEventListener('click', toggleSimCursor);
+
+        // Viewport Pointer Events (Draw, Pan, Deselect)
+        viewport.addEventListener('pointerdown', e => {
+          shapePopover.classList.remove('open');
+
+          if (e.button === 1 || state.tool === 'pan' || isSpacePressed) {
+            isPanning = true;
+            panStart = { x: e.clientX - state.camera.x, y: e.clientY - state.camera.y };
+            viewport.classList.add('cursor-panning');
+            return;
+          }
+
+          if (e.button !== 0) return;
+
+          const worldPt = screenToWorld(e.clientX, e.clientY);
+
+          if (state.tool === 'pen' || state.tool === 'highlighter') {
+            pushHistory();
+            currentStroke = {
+              id: uid(),
+              mode: state.tool,
+              color: state.strokeColor,
+              size: state.strokeSize,
+              points: [worldPt]
+            };
+            renderCanvas();
+            return;
+          }
+
+          if (state.tool === 'eraser') {
+            pushHistory();
+            eraseStrokesNear(worldPt);
+            currentStroke = { mode: 'eraser_active' };
+            return;
+          }
+
+          // Clicking empty canvas clears selection
+          if (state.selectedItem) {
+            state.selectedItem = null;
+            renderAllItems();
+          }
+        });
+
+        window.addEventListener('pointermove', e => {
+          const worldPt = screenToWorld(e.clientX, e.clientY);
+
+          // Broadcast live cursor position throttled
+          const now = Date.now();
+          if (liveChannel && now - lastCursorBroadcast > 45) {
+            lastCursorBroadcast = now;
+            broadcastMessage('cursor', {
+              name: state.userName,
+              color: CLIENT_COLOR,
+              x: Math.round(worldPt.x),
+              y: Math.round(worldPt.y)
+            });
+          }
+
+          if (isPanning) {
+            state.camera.x = e.clientX - panStart.x;
+            state.camera.y = e.clientY - panStart.y;
+            updateCameraTransform();
+            return;
+          }
+
+          if (currentStroke) {
+            if (currentStroke.mode === 'eraser_active') {
+              eraseStrokesNear(worldPt);
+            } else {
+              currentStroke.points.push(worldPt);
+              renderCanvas();
+            }
+            return;
+          }
+
+          if (activeConnectorDraft) {
+            activeConnectorDraft.currentX = worldPt.x;
+            activeConnectorDraft.currentY = worldPt.y;
+            renderConnectors();
+            return;
+          }
+
+          if (activeItemInteraction) {
+            const dx = (e.clientX - activeItemInteraction.startX) / state.camera.zoom;
+            const dy = (e.clientY - activeItemInteraction.startY) / state.camera.zoom;
+            if (!activeItemInteraction.moved && (Math.abs(dx) > 2 || Math.abs(dy) > 2)) {
+              pushHistory();
+              activeItemInteraction.moved = true;
+            }
+            if (!activeItemInteraction.moved) return;
+
+            const { itemType, action, id } = activeItemInteraction;
+            const list = itemType === 'note' ? state.notes : itemType === 'shape' ? state.shapes : state.images;
+            const obj = list.find(i => i.id === id);
+            if (!obj) return;
+
+            const selector = itemType === 'note'
+              ? `[data-note-id="${id}"]`
+              : itemType === 'shape'
+              ? `[data-shape-id="${id}"]`
+              : `[data-image-id="${id}"]`;
+            const domEl = notesLayer.querySelector(selector);
+
+            if (action === 'drag') {
+              obj.x = snapValue(activeItemInteraction.origX + dx);
+              obj.y = snapValue(activeItemInteraction.origY + dy);
+              if (domEl) {
+                domEl.style.left = `${obj.x}px`;
+                domEl.style.top = `${obj.y}px`;
+              }
+              if (itemType === 'shape') renderConnectors();
+            } else if (action === 'resize') {
+              obj.w = Math.max(110, snapValue(activeItemInteraction.origW + dx));
+              obj.h = Math.max(64, snapValue(activeItemInteraction.origH + dy));
+              if (domEl) {
+                domEl.style.width = `${obj.w}px`;
+                domEl.style.height = `${obj.h}px`;
+              }
+              if (itemType === 'shape') renderConnectors();
+            }
+          }
+        });
+
+        window.addEventListener('pointerup', e => {
+          if (isPanning) {
+            isPanning = false;
+            viewport.classList.remove('cursor-panning');
+          }
+
+          if (currentStroke) {
+            if (currentStroke.mode !== 'eraser_active' && currentStroke.points?.length > 0) {
+              state.strokes.push(currentStroke);
+              syncBoardState();
+            }
+            currentStroke = null;
+            renderCanvas();
+          }
+
+          if (activeConnectorDraft) {
+            const worldPt = screenToWorld(e.clientX, e.clientY);
+            const target = findNearestShapePort(worldPt.x, worldPt.y, activeConnectorDraft.fromId);
+            if (target) {
+              pushHistory();
+              state.connectors.push({
+                id: uid(),
+                fromId: activeConnectorDraft.fromId,
+                fromPort: activeConnectorDraft.fromPort,
+                toId: target.shapeId,
+                toPort: target.port,
+                label: ''
+              });
+              syncBoardState();
+              showToast('Connected shapes');
+            }
+            activeConnectorDraft = null;
+            renderConnectors();
+          }
+
+          if (activeItemInteraction) {
+            document.querySelectorAll('.dragging').forEach(el => el.classList.remove('dragging'));
+            if (activeItemInteraction.moved) {
+              syncBoardState();
+            }
+            activeItemInteraction = null;
+          }
+        });
+
+        // Double-click canvas to create sticky note
+        viewport.addEventListener('dblclick', e => {
+          if (e.target !== viewport && e.target !== canvas) return;
+          const worldPt = screenToWorld(e.clientX, e.clientY);
+          setTool('select');
+          addStickyNote(worldPt.x - 105, worldPt.y - 95);
+        });
+
+        // Wheel zoom & pan
+        viewport.addEventListener('wheel', e => {
+          e.preventDefault();
+          if (e.ctrlKey || e.metaKey) {
+            const factor = e.deltaY < 0 ? 1.08 : 0.92;
+            setZoom(state.camera.zoom * factor, e.clientX, e.clientY);
+          } else {
+            state.camera.x -= e.deltaX;
+            state.camera.y -= e.deltaY;
+            updateCameraTransform();
+          }
+        }, { passive: false });
+
+        // Drag & Drop image files onto window
+        window.addEventListener('dragenter', e => {
+          if (e.dataTransfer?.types?.includes('Files')) {
+            dragOverlayCounter++;
+            dropOverlay.classList.add('active');
+          }
+        });
+        window.addEventListener('dragleave', () => {
+          dragOverlayCounter = Math.max(0, dragOverlayCounter - 1);
+          if (dragOverlayCounter === 0) dropOverlay.classList.remove('active');
+        });
+        window.addEventListener('dragover', e => {
+          if (e.dataTransfer?.types?.includes('Files')) {
+            e.preventDefault();
+          }
+        });
+        window.addEventListener('drop', e => {
+          e.preventDefault();
+          dragOverlayCounter = 0;
+          dropOverlay.classList.remove('active');
+          if (e.dataTransfer?.files?.length) {
+            const worldPt = screenToWorld(e.clientX, e.clientY);
+            handleImageFiles(e.dataTransfer.files, worldPt.x - 130, worldPt.y - 100);
+          }
+        });
+
+        // Paste images from clipboard (Ctrl+V)
+        window.addEventListener('paste', e => {
+          const items = e.clipboardData?.items;
+          if (!items) return;
+          const imageFiles = [];
+          for (const item of items) {
+            if (item.type.startsWith('image/')) {
+              const file = item.getAsFile();
+              if (file) imageFiles.push(file);
+            }
+          }
+          if (imageFiles.length > 0) {
+            e.preventDefault();
+            handleImageFiles(imageFiles);
+          }
+        });
+
+        // Keyboard shortcuts
+        window.addEventListener('keydown', e => {
+          const tag = document.activeElement?.tagName;
+          const isEditingText = tag === 'INPUT' || tag === 'TEXTAREA';
+
+          if (e.code === 'Space' && !isEditingText) {
+            e.preventDefault();
+            if (!isSpacePressed) {
+              isSpacePressed = true;
+              viewport.classList.add('cursor-pan');
+            }
+            return;
+          }
+
+          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !isEditingText) {
+            e.preventDefault();
+            if (e.shiftKey) redo();
+            else undo();
+            return;
+          }
+
+          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && !isEditingText) {
+            e.preventDefault();
+            redo();
+            return;
+          }
+
+          if (isEditingText) return;
+
+          const key = e.key.toLowerCase();
+          if (key === 'v') setTool('select');
+          else if (key === 'p') setTool('pen');
+          else if (key === 'h') setTool('highlighter');
+          else if (key === 'e') setTool('eraser');
+          else if (key === 'c') setTool('connect');
+          else if (key === 'n') { setTool('select'); addStickyNote(); }
+          else if (key === 's') { e.preventDefault(); shapePopover.classList.toggle('open'); }
+          else if (key === 'i') { galleryModal.classList.add('open'); }
+          else if (key === '=' || key === '+') setZoom(state.camera.zoom + 0.15);
+          else if (key === '-') setZoom(state.camera.zoom - 0.15);
+          else if ((e.key === 'Delete' || e.key === 'Backspace') && state.selectedItem) {
+            e.preventDefault();
+            deleteItem(state.selectedItem.type, state.selectedItem.id);
+          } else if (e.key === 'Escape') {
+            shapePopover.classList.remove('open');
+            galleryModal.classList.remove('open');
+            inviteModal.classList.remove('open');
+            confirmModal.classList.remove('open');
+            state.selectedItem = null;
+            renderAllItems();
+          }
+        });
+
+        window.addEventListener('keyup', e => {
+          if (e.code === 'Space') {
+            isSpacePressed = false;
+            if (state.tool !== 'pan') {
+              viewport.classList.remove('cursor-pan', 'cursor-panning');
+            }
+          }
+        });
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>
